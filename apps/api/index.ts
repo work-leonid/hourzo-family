@@ -1,3 +1,4 @@
+import { withTurnstile } from "./turnstile.js";
 import {proof} from "./private";
 import { vault } from "./privacy.js";
 import { directory, type NameRow } from "./names";
@@ -504,7 +505,7 @@ async function route(req: Request, env: Env) {
   }
   return reject();
 }
-export default {
+const worker = {
   async fetch(req: Request, env: Env) {
     try {
       const res = await route(req, env);
@@ -533,3 +534,5 @@ export default {
     }
   },
 } satisfies ExportedHandler<Env>;
+
+export default withTurnstile(worker);

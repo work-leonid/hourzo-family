@@ -1,3 +1,4 @@
+import { installClearance } from "./clearance.js";
 import {securityUI} from "./security.js";
 import { bindDialog } from "../../shared/dialog.js";
 import { city, cityOptions, deviceCity } from "../../shared/clock.js";
@@ -22,6 +23,9 @@ type Details = {
   people: string[];
   members: { name: string; role: Role; userId: string }[];
 };
+installClearance(
+  document.querySelector<HTMLMetaElement>('meta[name="hourzo-site"]')?.content,
+);
 const root = document.querySelector<HTMLElement>("#app")!;
 let lang =
   localStorage.lang || (navigator.language.startsWith("ru") ? "ru" : "en");

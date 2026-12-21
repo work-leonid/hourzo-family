@@ -59,7 +59,14 @@ if (mode === "local") {
         custom_domain: true,
       }),
     );
-  if (mode !== "stage" && process.env.PLANIMO_STATIC === "1") prepareAssets(config);
+  const siteKey = process.env.PLANIMO_TURNSTILE;
+  if (siteKey)
+    assert.ok(
+      mode !== "stage" && withSite && process.env.PLANIMO_STATIC === "1",
+      "Turnstile requires PLANIMO_APEX=1 and PLANIMO_STATIC=1",
+    );
+  if (mode !== "stage" && process.env.PLANIMO_STATIC === "1")
+    prepareAssets(config, "dist", siteKey);
   const file = ".wrangler-planimo.json";
   if (mode === "stage")
     assert.ok(
@@ -81,6 +88,7 @@ if (mode === "local") {
     assert.ok(
       Object.keys(keys).every((k) =>
         [
+          "TURNSTILE_SECRET",
           "CALENDAR_KEY",
           "BETTER_AUTH_SECRET",
           "GOOGLE_ID",
@@ -89,6 +97,13 @@ if (mode === "local") {
       ),
       "Unexpected deployment secrets",
     );
+    if (siteKey || keys.TURNSTILE_SECRET)
+      assert.ok(
+        siteKey &&
+          typeof keys.TURNSTILE_SECRET === "string" &&
+          keys.TURNSTILE_SECRET.trim(),
+        "Set both PLANIMO_TURNSTILE and TURNSTILE_SECRET",
+      );
     run(
       "d1",
       "migrations",

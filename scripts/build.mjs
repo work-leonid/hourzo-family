@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { english } from "../packages/i18n/en.mjs";
 mkdirSync("dist", { recursive: true });
-for (const file of ["_redirects", "_headers", "robots.txt"])
+for (const file of ["_redirects", "_headers", "robots.txt", "verify.html"])
   rmSync("dist/" + file, { force: true });
 cpSync("apps/web/public", "dist", { recursive: true, filter: checkAsset });
 cpSync("apps/landing", "dist", { recursive: true, filter: checkAsset });
