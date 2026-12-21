@@ -1,0 +1,52 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { makeDevice } from "../packages/private/device.js";
+import { wishStore } from "../packages/private/wishes.js";
+
+test("personal planner is encrypted, preserves wishes and rejects stale edits", async () => {
+  const device = await makeDevice("fixture", "user", "browser");
+  const doc = { devices: [device.info], records: [] };
+  let packet;
+  const session = {
+    device,
+    load: async () => doc,
+    call: async ({ op, personal }) => {
+      if (op === "readWishes") return packet;
+      assert.equal(op, "saveWishes");
+      packet = personal;
+    },
+  };
+  const store = wishStore(session);
+  const next = {
+    version: 1,
+    items: [],
+    links: [],
+    notes: { "2027-01-01": "PRIVATE_NOTE" },
+  };
+  await store.savePlanner(undefined, next);
+  assert(!JSON.stringify(packet).includes("PRIVATE_NOTE"));
+  assert.equal(doc.workspace, undefined);
+  const wish = {
+    id: crypto.randomUUID(),
+    type: "wish",
+    visibility: "private",
+    owner: "user",
+    size: 1,
+    title: "Wish",
+    year: 2027,
+  };
+  await store.change(undefined, wish);
+  assert.deepEqual((await store.load()).mine.planner, next);
+  await assert.rejects(store.savePlanner(undefined, next), { status: 409 });
+  await store.savePlanner(next, { ...next, notes: {} });
+  assert.deepEqual((await store.load()).personal, [wish]);
+  await assert.rejects(
+    wishStore(session, true).savePlanner(next, next),
+    /Read only/,
+  );
+  const other = await makeDevice("fixture", "user", "browser");
+  await assert.rejects(
+    wishStore({ ...session, device: other }).savePlanner(undefined, next),
+    /Locked/,
+  );
+});

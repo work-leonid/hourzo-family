@@ -1,0 +1,234 @@
+import {
+  workspace,
+  workspaceIndex,
+  connect,
+  removeItem,
+} from "../../shared/workspace.js";
+import { modify } from "./document.js";
+import { seal, unseal, loadDevice } from "./device.js";
+
+// Shared wishes travel with the encrypted family document. Personal wishes
+// have their own revision and recipients, outside family exports and history.
+export function wishStore(
+  session,
+  viewer = false,
+  actor = session.device.info.uid,
+) {
+  const { device } = session;
+  const uid = device.info.uid;
+  const conflict = () => Object.assign(Error("Wish changed"), { status: 409 });
+  const roster = (doc) =>
+    doc.devices.filter(
+      (d) => d.uid === uid && ["browser", "phone"].includes(d.kind),
+    );
+  // A family recovery device belongs to one account. Never grant that
+  // device access to another member's personal workspace.
+  const ownRecovery = doc => doc.devices.find(d => d.uid === uid && d.kind === "recovery");
+  const read = () => session.call({ op: "readWishes" });
+  async function wrap(
+    doc,
+    previous,
+    space,
+    recovery = ownRecovery(doc) ?? previous?.devices.find((d) => d.kind === "recovery"),
+  ) {
+    const devices = roster(doc);
+    if (recovery) devices.push(recovery);
+    const packet = await seal(device.family, {
+      revision: (previous?.revision || 0) + 1,
+      devices,
+      guardians: [],
+      type: "personal-wishes",
+      uid,
+      space,
+    });
+    await unseal(packet, device);
+    return packet;
+  }
+  async function open(packet, key = device) {
+    if (!packet) return workspace();
+    const data = await unseal(packet, key);
+    if (data.type !== "personal-wishes" || data.uid !== uid || !data.space)
+      throw Error("Invalid wish data");
+    return workspace(data.space);
+  }
+  const write = (personal) => session.call({ op: "saveWishes", personal });
+  async function load() {
+    const [doc, packet] = await Promise.all([session.load(), read()]);
+    const locked =
+      !!packet && !packet.devices.some((d) => d.id === device.info.id);
+    const mine = locked ? workspace() : await open(packet);
+    const family = workspace(doc.workspace);
+    const wishes = (space) => space.items.filter((w) => w.type === "wish");
+    const index = workspaceIndex(doc.records, family, mine);
+    return {
+      doc,
+      packet,
+      locked,
+      mine,
+      family,
+      index,
+      personal: wishes(mine),
+      shared: wishes(family),
+    };
+  }
+  async function syncDevices() {
+    const state = await load();
+    const { doc, packet, mine, locked } = state;
+    if (viewer || !packet || locked) return state;
+    const recovery = ownRecovery(doc);
+    const recipients = packet.devices.filter((d) => d.kind !== "recovery");
+    if ((recovery && packet.devices.at(-1)?.id !== recovery.id) ||
+        JSON.stringify(recipients) !== JSON.stringify(roster(doc)))
+    {
+      const updated = await wrap(doc, packet, mine);
+      await write(updated);
+      state.packet = updated;
+    }
+    return state;
+  }
+  async function replaceRecovery(text, includeCalendar) {
+    if (viewer) throw Error("Read only");
+    const { doc, packet, mine, locked } = await load();
+    if (locked) throw Error("Unlock personal data before replacing the key");
+    const key = await loadDevice(text, device.family, uid, "recovery");
+    const envelope = await wrap(doc, packet, mine, key.info);
+    await open(envelope, key);
+    if (!includeCalendar) {
+      if (ownRecovery(doc)) throw Error("Use the calendar recovery key");
+      return write(envelope);
+    }
+    const next = {
+      ...doc, revision: doc.revision + 1,
+      devices: [...doc.devices.filter(d => d.kind !== "recovery"), key.info],
+    };
+    // Both revisions must advance together, including when no wishes exist.
+    return session.store("replace", next, key.info.id, envelope);
+  }
+  async function recover(text) {
+    if (viewer) throw Error("Read only");
+    const { doc, packet } = await load();
+    if (!packet) throw Error("Missing wishes");
+    const key = await loadDevice(text, device.family, uid, "recovery");
+    await write(await wrap(doc, packet, await open(packet, key)));
+  }
+  // An offer belongs to its author, independently of edits to the wish.
+  async function respond(id, kind, enabled, note = "") {
+    if (viewer) throw Error("Read only");
+    if (!["support", "join", "help"].includes(kind) || typeof enabled !== "boolean" ||
+        typeof note !== "string" || note.length > 120 || (kind !== "help" && note))
+      throw Error("Invalid response");
+    const doc = await session.load();
+    const family = workspace(doc.workspace);
+    const wish = family.items.find(w => w.id === id && w.type === "wish");
+    if (!wish || wish.owner === uid || wish.visibility !== "family" ||
+        (wish.doneAt && enabled && kind !== "support")) throw conflict();
+    const responses = (family.responses || []).filter(r =>
+      r.wish !== id || r.by !== uid || r.kind !== kind);
+    if (enabled) responses.push({wish:id, by:uid, kind, note:note.trim()});
+    await session.store("save", {...doc, revision:doc.revision+1, workspace:{...family,responses}});
+  }
+  async function change(before, after, relation) {
+    if (viewer) throw Error("Read only");
+    const id = before?.id || after.id;
+    const { doc, packet, locked, mine, family, index } = await load();
+    const current = index.get(id);
+    if (JSON.stringify(current) !== JSON.stringify(before)) throw conflict();
+    if (
+      (before && before.owner !== uid) ||
+      (after && (after.id !== id || after.owner !== uid))
+    )
+      throw Error("Not your wish");
+    if (
+      after &&
+      (after.type !== "wish" ||
+        !["family", "private"].includes(after.visibility) ||
+        !after.title.trim() ||
+        after.title.length > 100 ||
+        !Number.isInteger(after.year) ||
+        !Number.isInteger(after.size) ||
+        after.size < 1 ||
+        after.size > 6)
+    )
+      throw Error("Invalid wish");
+    if (after?.photo != null && (typeof after.photo !== "string" ||
+        after.photo.length > 32000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(after.photo)))
+      throw Error("Invalid wish photo");
+    const touched = (visibility) =>
+      before?.visibility === visibility || after?.visibility === visibility;
+    if (locked && touched("private")) throw Error("Locked");
+    let nextDoc = { ...doc, revision: doc.revision + 1 };
+    const existing = before?.visibility === "private" ? mine : family;
+    function updated(space, visibility) {
+      if (after?.visibility !== visibility) return removeItem(space, id);
+      if (before?.visibility === visibility)
+        return {
+          ...space,
+          items: space.items.map((w) => (w.id === id ? after : w)),
+        };
+      // Only links to family calendar records can follow a change of scope.
+      const links = existing.links.filter(
+        (l) => l.source === id && index.get(l.target)?.type === "event",
+      );
+      return {
+        ...space,
+        items: [...space.items, after],
+        links: [...space.links, ...links],
+      };
+    }
+    let shared = updated(family, "family"),
+      personal = updated(mine, "private");
+    if (before?.visibility === "family" && after?.visibility !== "family" && shared.responses)
+      shared.responses = shared.responses.filter(r => r.wish !== id);
+    if (relation) {
+      if (!after) throw Error("Missing wish");
+      let target = relation.eventId;
+      if (relation.plan) {
+        // The event is always shared. A private wish requires an explicit
+        // family event name supplied independently of the wish title.
+        if (after.visibility === "private" && relation.familyEvent !== true)
+          throw Error("Confirm the family event");
+        target = crypto.randomUUID();
+        const plan = { ...relation.plan, id: target };
+        nextDoc = modify(
+          doc,
+          after.year,
+          { format: 3, revision: doc.revision, upsert: [plan], remove: [] },
+          actor,
+        );
+      } else if (index.get(target)?.type !== "event") throw conflict();
+      const link = (space) =>
+        relation.unlink
+          ? {
+              ...space,
+              links: space.links.filter(
+                (l) => l.source !== id || l.target !== target,
+              ),
+            }
+          : connect(space, id, target, "scheduled");
+      if (after.visibility === "private") personal = link(personal);
+      else shared = link(shared);
+    }
+    const envelope = touched("private")
+      ? await wrap(doc, packet, personal)
+      : undefined;
+    if (touched("family") || relation?.plan) {
+      await session.store(
+        "save",
+        { ...nextDoc, workspace: shared },
+        undefined,
+        envelope,
+      );
+    } else if (envelope) await write(envelope);
+  }
+  // Compare only the planner snapshot so independent wish edits can coexist.
+  async function savePlanner(previous, next) {
+    if (viewer) throw Error("Read only");
+    const { doc, packet, locked, mine } = await load();
+    if (locked) throw Error("Locked");
+    if (JSON.stringify(mine.planner) !== JSON.stringify(previous)) throw conflict();
+    if (next.version !== 1 || (previous && previous.version !== 1))
+      throw Error("Unsupported planner");
+    await write(await wrap(doc, packet, { ...mine, planner: next }));
+  }
+  return { load, change, respond, syncDevices, recover, replaceRecovery, savePlanner };
+}

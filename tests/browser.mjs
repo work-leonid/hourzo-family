@@ -1,4 +1,4 @@
-import { chromium } from "playwright-core";
+import { chromium, webkit } from "playwright-core";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,7 +38,7 @@ save(2027, [
   event("Зима", 1, 4, 4),
 ]);
 try {
-  browser = await chromium.launch({ channel: "chrome" });
+  browser = process.env.WEBKIT ? await webkit.launch() : await chromium.launch({ channel: "chrome" });
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 },
   });
@@ -66,7 +66,69 @@ try {
     );
   };
   await go(2027);
+  // Cursor movement within a day must not reposition the preview or the grid.
+  const geometry = () => page.evaluate(() => [
+    scrollX, scrollY, document.documentElement.scrollWidth,
+    ...Array.from(document.querySelectorAll("#board .row"), row => {
+      const r = row.getBoundingClientRect();
+      return [r.x, r.y, r.width, r.height];
+    })
+  ]);
+  const initial = await geometry();
+  for (const [day, selector] of [[4,"#agenda.preview"],[23,"#tip"],[30,"#tip"],[175,"#agenda.preview"]]) {
+    const rect = await page.locator('.day[data-day="' + day + '"]').boundingBox();
+    await page.mouse.move(rect.x + 3, rect.y + 6);
+    const popup = page.locator(selector);
+    await popup.waitFor({state:"visible"});
+    const box = await popup.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 1440);
+    await page.mouse.move(rect.x + rect.width - 4, rect.y + rect.height - 6, {steps:5});
+    assert.deepEqual(await popup.boundingBox(), box);
+    assert.deepEqual(await geometry(), initial);
+  }
+  await page.mouse.move(15, 20);
+  await page.locator("#agenda").waitFor({state:"hidden"});
+  console.log("Hover geometry OK");
+
+  await page.click("#more");
+  await page.click("#quickText");
+  await page.fill("#panel .query","турция 1 неделя зимой");
+  await page.getByRole("button",{name:"Уточнить",exact:true}).click();
+  await page.fill("#panel .query","весной и начало поездки на субботу");
+  assert.match(await page.locator(".tripRules").innerText(),/в субботу/);
+  const spring=await page.locator("#panel .result strong").allInnerTexts();
+  assert.equal(spring.length,3);
+  assert.ok(spring.every(s=>/^сб/i.test(s)),spring.join(", "));
+  await page.fill("#panel .query","А если на 10 дней?");
+  assert.match(await page.locator("#panel .result").first().innerText(), /10 д/);
+  await page.getByRole("button",{name:"Назад",exact:true}).click();
+  const selected = page.locator("#panel [aria-selected=true]");
+  assert.equal(await page.locator("#panel .result").count(),3);
+  assert.equal(await page.locator(".quickSummary strong").innerText(),"турция");
+  assert.match(await selected.innerText(), /Лучший вариант/);
+  await page.keyboard.press("ArrowDown");
+  assert.match(await selected.innerText(), /≈ Спорт × 3/);
+  await page.screenshot({path:"test-results/quick-choices.png"});
+  await page.keyboard.press("ArrowUp");
+  assert.match(await selected.innerText(), /дек/i);
+  await page.keyboard.press("Enter");
+  assert.equal(await page.inputValue("#from"),"2027-12-01");
+  assert.equal(await page.inputValue("#until"),"2027-12-07");
+  const draft = page.locator(".draftRange");
+  await draft.waitFor();
+  await page.screenshot({path:"test-results/quick-editor.png"});
+  const proposed = await draft.boundingBox();
+  const editor = await page.locator("form").boundingBox();
+  assert.ok(proposed.y+proposed.height <= 901 && (editor.x >= proposed.x+proposed.width || editor.y+editor.height <= proposed.y));
+  await page.selectOption("#flexLength","14");
+  assert.ok((await draft.boundingBox()).width > proposed.width*1.9);
+  await page.keyboard.press("Escape");
+  await draft.waitFor({state:"detached"});
   await page.click("#search");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await selected.getAttribute("id"),"plan-option-1");
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await selected.getAttribute("id"),"plan-option-0");
   await page.fill("#panel .query", "Юг");
   await page.keyboard.press("Escape");
   assert.equal(await page.locator("#panel[open]").count(), 0);
@@ -120,16 +182,31 @@ try {
   await north.click();
   await page.locator(".entry").filter({ hasText: "Север" }).click();
   await page.fill("#time", "0930");
+  assert.deepEqual(await page.locator("#quickTimes button").allTextContents(),["09:00","09:15","09:30","09:45","10:00"]);
   await page.keyboard.press("Enter");
   await page.selectOption("#eventZone", "Asia/Dubai");
   assert.match(await page.textContent("#localTime"), /09:30 Дубай/);
-  await page.click("#favorite");
+  const star=page.locator("#favorite");
+  assert.equal(await star.getAttribute("aria-pressed"),"false");
+  await star.click();
+  assert.equal(await star.getAttribute("aria-pressed"),"true");
+  assert.ok(await star.evaluate(b=>getComputedStyle(b.querySelector("svg")).fill!=="none" && b.clientWidth<=34));
+  assert.ok(await north.evaluate(b=>getComputedStyle(b.querySelector("span"),"::before").content.includes("★")));
+  await star.click();
+  assert.equal(await star.getAttribute("aria-pressed"),"false");
+  await star.click();
   await page.click("#owners button:nth-child(2)");
   await wait(() => page.click("form button[type=submit]"));
   assert.equal(db.read(2027).plans[0].important, true);
   assert.equal(db.read(2027).plans[0].timeZone, "Asia/Dubai");
   assert.deepEqual(db.read(2027).plans[0].people, ["Иван"]);
   await page.reload();
+  await page.waitForSelector(".bar.important");
+  await north.click();
+  await page.locator(".entry").filter({ hasText: "Север" }).click();
+  await star.click();
+  assert.equal(await north.evaluate(b=>b.classList.contains("important")),false);
+  await page.keyboard.press("Escape");
   await page.waitForSelector(".bar.important");
   await page.click("#overview");
   assert.ok((await north.boundingBox()).height >= 32);
@@ -143,7 +220,47 @@ try {
   assert.equal(await page.locator(".bar").count(), 1);
   await page.getByText("Сбросить фильтры").click();
   await page.click('[data-day="280"]');
-  await page.locator("form input").first().fill("Событие");
+  const title = page.locator(".planTitle input");
+  const font = () => title.evaluate(el=>getComputedStyle(el).fontSize);
+  const initialFont = await font();
+  const originalDate=await page.inputValue("#from");
+  await title.fill("Поездка 19–24 мая в 10:00");
+  assert.equal(await page.inputValue("#from"),originalDate);
+  await page.click("#phrase button");
+  assert.equal(await page.inputValue("#from"),"2027-05-19");
+  assert.equal(await page.inputValue("#until"),"2027-05-24");
+  assert.equal(await page.inputValue("#time"),"10:00");
+  await page.click("#phrase button");
+  assert.equal(await page.inputValue("#from"),originalDate);
+  assert.equal(await page.inputValue("#time"),"");
+  await title.fill("Теннис по средам в 18:30");
+  await page.click("#phrase button");
+  assert.equal(await title.inputValue(),"Теннис");
+  assert.equal(await font(),initialFont);
+  assert.equal(await page.inputValue("#time"),"18:30");
+  assert.equal(await page.inputValue("#repeat"),"weekly");
+  assert.equal(await page.locator("#days .on").evaluate(el=>el.value),"3");
+  await page.click("#phrase button");
+  assert.equal(await page.inputValue("#repeat"),"none");
+  await title.fill("Событие");
+  await page.click("#categoryButton");
+  await page.fill("#categorySearch","поезд");
+  await page.click("#choiceList button");
+  assert.equal(await page.inputValue("#category"),"3");
+  await page.click("#repeatButton");
+  await page.locator("#choiceList button").first().click();
+  for(const [value,edge] of [["0000","00:00"],["2359","23:59"]]){
+    await page.fill("#time",value);
+    const times=await page.locator("#quickTimes button").allTextContents();
+    assert.equal(times.length,5);
+    assert.ok(times.includes(edge)&&times.every(t=>/^([01]\d|2[0-3]):[0-5]\d$/.test(t)));
+  }
+  await page.fill("#time","1000");
+  await page.locator("#quickTimes button").nth(2).click();
+  await page.click("#time");
+  assert.deepEqual(await page.locator("#quickTimes button").allTextContents(),["09:30","09:45","10:00","10:15","10:30"]);
+  await page.locator("form").screenshot({path:"test-results/editor-new.png"});
+  await page.click("#clearTime");
   await wait(() => page.click("form button[type=submit]"));
   const created = patches.at(-1).upsert[0];
   assert.ok(created.id);
@@ -177,7 +294,26 @@ try {
   assert.equal(status, 304);
   await page.setViewportSize({ width: 390, height: 844 });
   await go(2027);
-  assert.equal(await page.locator("#mobileDays>button").count(), 31);
+  assert.equal(await page.locator("#mobileDays>button[data-day]").count(), 31);
+  assert.equal(await page.locator("#mobileMonth button").count(),31);
+  await page.locator("#mobileMonth button").nth(4).click();
+  await page.waitForSelector("#agenda .entry");
+  await page.keyboard.press("Escape");
+  await page.screenshot({path:"test-results/mobile-events.png"});
+  await page.click("#more");
+  await page.click("#appearance");
+  assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).colorScheme),"dark");
+  await page.click("#quickText");
+  await page.fill("#panel .query","Турция в августе на неделю");
+  await page.locator("#panel .result").first().click();
+  assert.equal(await page.inputValue("#from"),"2027-08-25");
+  assert.equal(await page.inputValue("#until"),"2027-08-31");
+  await page.keyboard.press("Escape");
+  await page.screenshot({path:"test-results/mobile-dark.png"});
+  await page.click("#more");
+  await page.click("#review");
+  await page.waitForSelector("#panel .result");
+  await page.keyboard.press("Escape");
   await page.click("#soon");
   await page.waitForSelector("#panel .result");
   await page.click("#dismiss");
@@ -197,9 +333,11 @@ try {
   await wait(() => page.locator(".change .revert").first().click());
   assert.equal(db.read(2027).plans[0].name, "Север");
   assert.equal(db.read(2027).plans[1].name, "Другая правка");
+  await page.locator("#panel").waitFor({state:"hidden"});
   await page.keyboard.press("Control+k");
   await page.fill(".query", "север");
   await page.keyboard.press("Enter");
+  await page.click("#dateButton");
   await page.check("#flexible");
   await page.selectOption("#flexMonth", "6");
   await page.selectOption("#flexLength", "21");
@@ -285,8 +423,8 @@ try {
   await page.keyboard.press("Escape");
   await page.mouse.up();
   assert.equal(db.read(2020).plans[0].a, 25);
-  for (const n of [500, 1000]) {
-    const y = n === 500 ? 2028 : 2029;
+  for (const n of [500, 1000, 3000]) {
+    const y = n === 500 ? 2028 : n===1000?2029:2034;
     save(
       y,
       Array.from({ length: n }, (_, i) => {
@@ -327,7 +465,7 @@ try {
     console.log(result);
   }
   assert.deepEqual(errors, []);
-  console.log("Chrome — все проверки пройдены");
+  console.log(browser.browserType().name(), "— все проверки пройдены");
 } finally {
   await browser?.close();
   server.close();

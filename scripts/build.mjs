@@ -9,9 +9,11 @@ import {
 } from "node:fs";
 import { english } from "../packages/i18n/en.mjs";
 mkdirSync("dist", { recursive: true });
-for (const file of ["_redirects", "_headers", "robots.txt", "verify.html"])
+for (const file of ["reminders.js","_redirects", "_headers", "robots.txt", "verify.html"])
   rmSync("dist/" + file, { force: true });
 cpSync("apps/web/public", "dist", { recursive: true, filter: checkAsset });
+checkAsset("client/styles/controls.css");
+write("dist/app.css", read("client/styles/controls.css","utf8") + read("apps/web/public/app.css","utf8"));
 cpSync("apps/landing", "dist", { recursive: true, filter: checkAsset });
 cpSync("client/styles/calendar.css", "dist/calendar.css", { filter: checkAsset });
 const html = read("client/index.html", "utf8")
@@ -72,9 +74,18 @@ for (const lang of ["ru", "en"]) {
     ],
   });
 }
+// The production static allowlist includes app.js. Bundle the board into it.
+rmSync("dist/wishes.js", {force: true});
 await build({
-  plugins: [sharedOnly],
-  entryPoints: ["apps/web/app.ts"],
+  plugins: [sharedOnly, {
+    name: "web-calendar-defaults",
+    setup(b) {
+      b.onLoad({filter: /[/]shared[/]local\.js$/}, () => ({
+        contents: "export const household=[], demo=()=>[], legacyTopic=()=>4;",
+      }));
+    },
+  }],
+  entryPoints: ["apps/web/entry.js"],
   outfile: "dist/app.js",
   bundle: true,
   format: "esm",

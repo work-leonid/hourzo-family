@@ -34,7 +34,7 @@ for (let y = currentYear; y <= currentYear + 2; y++)
   $("#year").add(new Option(y, y, false, y === year));
 function go(y, m) {
   if (!waiting && !failed)
-    location.search = "?year=" + y + (m != null ? "&month=" + m : "");
+    location.search = "?year=" + y + (document.body.classList.contains("wishes-view") ? "&view=wishes" : m != null ? "&month=" + m : "");
   else
     pending.then(() => {
       if (!failed) go(y, m);
@@ -45,19 +45,17 @@ $("#year").onchange = (e) =>
 $("#today").onclick = () => {
   if (year !== now.getFullYear()) return go(now.getFullYear(), now.getMonth());
   $("#options").hidden = true;
+  state.mobileDay=undefined;
   jump(now.getMonth());
-  document
-    .querySelector("#mobileDays .today, #board .today")
-    ?.scrollIntoView({ block: "center", inline: "center" });
-  if (mobile.matches)
-    $("#mobileDays .today")?.scrollIntoView({ block: "center" });
+  if(!mobile.matches)$("#board .today")?.scrollIntoView({block:"center",inline:"center"});
 };
 icon($("#undo"), "undo", "Отменить изменение");
 icon($("#del"), "trash", "Удалить");
-icon($("form button[type=submit]"), "ok", "Готово");
+
 document.addEventListener(
   "pointerdown",
   (e) => {
+    if (e.target?.hasAttribute?.("data-wishes-root")) return;
     if (agenda.contains(e.target)) return;
     closeAgenda();
     tip.hidden = true;
@@ -73,7 +71,7 @@ document.addEventListener(
   true,
 );
 window.onkeydown = (e) => {
-  if ($("#panel").open) return;
+  if ($("#panel").open || document.body.classList.contains("wishes-view")) return;
   if (
     (e.metaKey || e.ctrlKey) &&
     e.key.toLowerCase() === "k" &&
@@ -86,7 +84,7 @@ window.onkeydown = (e) => {
     return;
   }
   if (e.key === "Escape") {
-    if (!form.hidden && (!cal.hidden || !clock.hidden)) {
+    if (!form.hidden && (!cal.hidden || !clock.hidden || !$("#choicePanel").hidden)) {
       closePickers();
       input.focus();
       return;

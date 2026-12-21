@@ -163,6 +163,10 @@ async function route(req: Request, env: Env) {
     if (body.length > maxBytes) throw new SyntaxError();
     return JSON.parse(body) ?? {};
   };
+  if(path==="/api/me"&&url.searchParams.get("section")==="logins"&&get&&session&&user?.emailVerified){
+    const rows=await sql('SELECT createdAt, expiresAt, id FROM "session" WHERE userId=? ORDER BY createdAt DESC LIMIT 12',uid).all<{createdAt:string;expiresAt:string;id:string}>();
+    return json(rows.results.map(row=>({at:row.createdAt,current:row.id===session.session.id})));
+  }
   if (path === "/api/me" && get) {
     const families = (
       await sql(
@@ -299,6 +303,22 @@ async function route(req: Request, env: Env) {
   const owner = member.role === "owner",
     admin = owner || member.role === "admin",
     write = member.role !== "viewer" && member.scope !== "read";
+  if(action==="/joins"){
+    if(!admin || !session || bearer)return reject();
+    if(get){
+      const rows=await sql(
+        `SELECT j.id,j.joined,u.name,u.id AS userId FROM join_notice j
+        JOIN user u ON u.id=j.newcomer WHERE j.familyId=? AND j.recipient=?
+        ORDER BY j.joined DESC,j.rowid DESC LIMIT 1`,id,uid
+      ).all();
+      return json(rows.results);
+    }
+    if(!post)return reject(405);
+    const {id:notice}=await data();
+    if(typeof notice!=="string" || !/^[a-f0-9]{32}$/.test(notice))return reject(400);
+    await sql("DELETE FROM join_notice WHERE id=? AND familyId=? AND recipient=?",notice,id,uid).run();
+    return json({});
+  }
   const calendar = env.CALENDARS.getByName(id);
   const call = (op: string, init?: RequestInit) =>
     calendar.fetch("https://calendar.internal" + op, init);

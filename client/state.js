@@ -17,4 +17,7 @@ const state = {
   pinned: false,
 };
 
+export function mobileKey(year) {
+  return (globalThis.planimo?.viewKey ?? "family.mobile") + "." + year;
+}
 export { state };

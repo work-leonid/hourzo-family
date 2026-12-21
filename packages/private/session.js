@@ -1,7 +1,13 @@
 import { seal, unseal, headers, pairingCode } from "./device.js";
 import { modify, readYear, readHistory } from "./document.js";
 
-export function privateSession(base, device, actor, send = globalThis.fetch) {
+export function privateSession(
+  base,
+  device,
+  actor,
+  send = globalThis.fetch,
+  onVerified,
+) {
   let doc;
   async function call(body) {
     const res = await send(base + "private", {
@@ -18,11 +24,16 @@ export function privateSession(base, device, actor, send = globalThis.fetch) {
   }
   async function load() {
     const packet = await call({ op: "read", known: doc?.revision });
-    if (!packet.unchanged && (!doc || packet.revision > doc.revision))
-      doc = await unseal(packet, device);
+    if (!packet.unchanged && (!doc || packet.revision > doc.revision)) {
+      const next = await unseal(packet, device);
+      if (!doc || next.revision > doc.revision) {
+        doc = next;
+        onVerified?.(packet);
+      }
+    }
     return doc;
   }
-  async function store(op, next, target) {
+  async function store(op, next, target, personal) {
     const packet = await seal(device.family, next);
     const verified = await unseal(packet, device);
     if (
@@ -30,9 +41,10 @@ export function privateSession(base, device, actor, send = globalThis.fetch) {
       JSON.stringify(verified)
     )
       throw Error("Verification failed");
-    const result = await call({ op, packet, target });
+    const result = await call({ op, packet, target, personal });
     if (result.revision !== next.revision) throw Error("Revision mismatch");
     if (!doc || doc.revision < result.revision) doc = verified;
+    onVerified?.(packet);
     return result;
   }
   async function change(op, target) {
@@ -88,7 +100,8 @@ export function privateSession(base, device, actor, send = globalThis.fetch) {
         const patch = JSON.parse(options.body);
         if (!doc || doc.revision !== patch.revision)
           return new Response(null, { status: 409 });
-        return Response.json(await store("save", modify(doc, y, patch, actor)));
+        const next = modify(doc, y, patch, actor);
+        return Response.json(await store("save", next));
       }
       const data = await load();
       if (options.headers?.["If-None-Match"] === '"' + data.revision + '"')

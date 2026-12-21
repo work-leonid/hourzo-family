@@ -74,23 +74,21 @@ const categories = [
   "Документы",
 ];
 // Category IDs are persisted in SQLite. Menu order is independent.
+function tones(hue) {
+  return [
+    [0.927, 0.046, 0.32, 0.053],
+    [0.39, 0.084, 0.89, 0.061],
+    [0.61, 0.115, 0.73, 0.105],
+  ].map(([l, c, d, k]) => {
+    const value = (a, b) => "oklch(" + a + " " + b + " " + hue + ")";
+    return CSS.supports("color", "light-dark(white, black)")
+      ? "light-dark(" + value(l, c) + ", " + value(d, k) + ")"
+      : value(l, c);
+  });
+}
 const palette = [
-  ["#f3e4be", "#795611", "#c89a38"],
-  ["#d6e4f4", "#395e87", "#86a8cb"],
-  ["#e4dcf3", "#65508c", "#a085c8"],
-  ["#c6e9e1", "#146758", "#43a491"],
-  ["#e3e5e4", "#4f5755", "#929c99"],
-  ["#dce2f9", "#4755a1", "#677bce"],
-  ["#f6d9e3", "#923c60", "#d17799"],
-];
-palette.push(
-  ["#f7d7d2", "#913c33", "#d57669"],
-  ["#e4ddcf", "#6a543e", "#aa916a"],
-  ["#eddaf4", "#793488", "#ad6eb9"],
-  ["#d9ebbd", "#466329", "#84ac4e"],
-  ["#d1e3e9", "#315a6e", "#6393a7"],
-  ["#e1dfcd", "#656129", "#a49f63"],
-);
+  82, 247, 298, 174, 156, 272, 350, 30, 56, 320, 128, 220, 101,
+].map(tones);
 const order = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 4];
 const months =
   "Январь Февраль Март Апрель Май Июнь Июль Август Сентябрь Октябрь Ноябрь Декабрь".split(
@@ -153,7 +151,8 @@ function countText(n) {
 }
 const dayLabel = formatter({ weekday: "short", day: "numeric", month: "long" });
 function displayName(p) {
-  if (topic(p) !== 6 || !p.birthYear) return p.name;
+  if (topic(p) !== 6 || !p.birthYear)
+    return (p.proposedBy ? "? " : "") + p.name;
   const age = year - p.birthYear;
   return (
     p.name +
@@ -237,23 +236,45 @@ export {
   currentYear,
 };
 
-const tripColors = [
-  palette[3],
-  ["#d5e4f6", "#315884", "#7499bf"],
-  ["#f4dccc", "#8b4529", "#cc8969"],
-  ["#ddead0", "#45642e", "#7fa856"],
-  ["#e5dff3", "#664891", "#997ec4"],
-];
-export function eventColors(p) {
-  if (topic(p) !== 3) return palette[topic(p)];
-  const hash = Array.from(p.name).reduce(
-    (n, c) => (n * 31 + c.codePointAt(0)) >>> 0,
-    0,
-  );
-  return tripColors[hash % tripColors.length];
+const tripColors = [palette[3], tones(247), tones(38), tones(128), tones(300)];
+const assigned = new WeakMap();
+export function assignTones(plans) {
+  const until = new Map();
+  let changed = false;
+  for (const p of [...plans].sort((a, b) => a.a - b.a || a.b - b.b)) {
+    const id = topic(p);
+    const hash = Array.from(p.name).reduce(
+      (n, c) => (n * 31 + c.codePointAt(0)) >>> 0,
+      0,
+    );
+    const choices =
+      id === 3
+        ? tripColors
+        : [palette[id], ...tripColors.filter((x) => x !== palette[id])];
+    let best,
+      score = Infinity;
+    for (let i = 0; i < choices.length; i++) {
+      const candidate =
+        choices[(i + (id === 3 ? hash % choices.length : 0)) % choices.length];
+      const end = until.get(candidate) ?? -Infinity;
+      const cost = end < p.a ? 0 : end - p.a + 1;
+      if (cost < score) {
+        score = cost;
+        best = candidate;
+      }
+      if (!score) break;
+    }
+    until.set(best, Math.max(p.b, until.get(best) ?? -Infinity));
+    if (assigned.has(p) && assigned.get(p) !== best) changed = true;
+    assigned.set(p, best);
+  }
+  return changed;
 }
-export function mark(id) {
-  board.classList.toggle("highlight", id != null);
+export function eventColors(p) {
+  return assigned.get(p) || palette[topic(p)];
+}
+export function mark(id, dimOthers = true) {
+  board.classList.toggle("highlight", dimOthers && id != null);
   board
     .querySelectorAll(".bar")
     .forEach((x) => x.classList.toggle("marked", x.dataset.id === String(id)));

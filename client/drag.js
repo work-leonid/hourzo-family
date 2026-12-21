@@ -13,8 +13,6 @@ import {
   fmt,
   el,
   place,
-  dayLabel,
-  float,
   D,
   weekday,
   period,
@@ -22,6 +20,7 @@ import {
 import {
   mark,
   closeAgenda,
+  previewDate,
   point,
   calendarDays,
   showAgenda,
@@ -52,7 +51,7 @@ function at(e) {
 }
 board.onpointerover = (e) => {
   if (form.hidden && !state.drag && !state.pinned)
-    mark(e.target.closest(".bar")?.dataset.id);
+    mark(e.target.closest(".bar")?.dataset.id, false);
 };
 board.onpointerleave = () => {
   if (state.pinned) return;
@@ -204,20 +203,7 @@ board.onpointermove = (e) => {
     const day = p
       ? clamp(at(e), +bar.dataset.start, +bar.dataset.end)
       : +cell.dataset.day;
-    if (calendarDays.has(day)) {
-      point(day);
-      tip.hidden = true;
-      showAgenda(day, e, false);
-      return;
-    }
-    closeAgenda();
-    point(day);
-    tip.textContent = dayLabel(day) + " · ＋ Добавить";
-    float(tip, e);
-    tip.style.top =
-      (e.clientY > tip.offsetHeight + 12
-        ? e.clientY - tip.offsetHeight - 10
-        : e.clientY + 16) + "px";
+    previewDate(day, e);
     return;
   }
   if (e.pointerId !== state.drag.pointer) return;

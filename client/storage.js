@@ -1,18 +1,8 @@
-const transport=globalThis.planimo?.transport ?? fetch;
+const transport = globalThis.planimo?.transport ?? fetch;
 import { changes } from "../shared/events.js";
-import {
-  D,
-  year,
-  $,
-  board,
-  form,
-  mobile,
-  query,
-  clamp,
-  now,
-} from "./common.js";
+import { D, year, $, board, form, mobile, query, now } from "./common.js";
 let render, refreshPlans;
-import { state } from "./state.js";
+import { state, mobileKey } from "./state.js";
 
 import { demo } from "../shared/local.js";
 const key = "family-sketch-" + year;
@@ -30,7 +20,11 @@ function warn(message) {
 }
 function fail(message) {
   failed = true;
-  board.inert = true;
+  board.inert =
+    $("#mobileDays").inert =
+    $("#mobileMonth").inert =
+    $("#mobileQuick").inert =
+      true;
   $("header").inert = true;
   form.hidden = true;
   warn(message);
@@ -38,7 +32,28 @@ function fail(message) {
 function identify(list) {
   for (const p of list) p.id ??= crypto.randomUUID();
 }
-let saved = [];
+let saved = [],
+  offline = false;
+const draft = globalThis.planimo?.viewer ? null : globalThis.planimo?.draft;
+async function defer(snapshot) {
+  await draft(year, { revision, saved, plans: snapshot });
+  offline = true;
+  warn(
+    "Нет связи. Правки зашифрованы на этом устройстве и ожидают синхронизации.",
+  );
+}
+async function reconnect() {
+  if (!offline || waiting || failed || !navigator.onLine) return;
+  const res = await transport(api).catch(() => null);
+  if (!res || waiting || !offline || failed) return;
+  if ([401, 403].includes(res.status)) return location.reload();
+  if (!res.ok) return;
+  offline = false;
+  $("#notice").hidden = true;
+  enqueue(state.plans);
+}
+window.addEventListener("online", reconnect);
+if (draft) setInterval(reconnect, 10000);
 function save(before) {
   identify(state.plans);
   refreshPlans(before);
@@ -58,12 +73,24 @@ function enqueue(snapshot) {
     .then(async () => {
       if (failed) return;
       const patch = changes(saved, snapshot);
-      if (!patch.upsert.length && !patch.remove.length) return;
+      if (!patch.upsert.length && !patch.remove.length) {
+        if (offline) {
+          await draft(year, null);
+          offline = false;
+          $("#notice").hidden = true;
+        }
+        return;
+      }
+      if (draft && (offline || !navigator.onLine)) return defer(snapshot);
       const res = await transport(api, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ format: 3, revision, ...patch }),
+      }).catch((e) => {
+        if (draft && e instanceof TypeError) return null;
+        throw e;
       });
+      if (!res) return defer(snapshot);
       if (res.status === 409)
         return recover(
           "Календарь изменился в другой вкладке. Твои правки остались здесь.",
@@ -71,6 +98,7 @@ function enqueue(snapshot) {
       if (!res.ok) throw Error();
       revision = (await res.json()).revision;
       saved = snapshot;
+      if (draft) await draft(year, null).catch(() => {});
     })
     .catch(() =>
       recover("Правки ещё не сохранены. Проверь соединение с календарём."),
@@ -121,7 +149,13 @@ function recover(message) {
       revision = remote.revision;
       saved = remote.plans;
       historyStack = [];
-      failed = board.inert = $("header").inert = false;
+      failed =
+        board.inert =
+        $("header").inert =
+        $("#mobileDays").inert =
+        $("#mobileMonth").inert =
+        $("#mobileQuick").inert =
+          false;
       box.hidden = true;
       render();
       enqueue(state.plans);
@@ -133,10 +167,11 @@ function recover(message) {
   };
   const reload = document.createElement("button");
   reload.textContent = "Отменить мои правки";
-  reload.onclick = () => {
+  reload.onclick = async () => {
     if (
       confirm("Отменить несохранённые правки и загрузить календарь заново?")
     ) {
+      if (draft) await draft(year, null);
       failed = false;
       location.reload();
     }
@@ -152,15 +187,26 @@ window.onbeforeunload = (e) => {
 async function init(familyButtons) {
   $("#birth").max = year;
   if (mobile.matches || query.has("month")) {
-    state.focus = true;
+    let savedView;
+    try {
+      state.allDays =
+        localStorage.getItem(mobileKey(year) + ".empty") === "true";
+    } catch {}
+    if (mobile.matches && !query.has("month")) {
+      try {
+        savedView = JSON.parse(localStorage.getItem(mobileKey(year)));
+      } catch {}
+    }
+    const month = Number(query.get("month") ?? savedView?.month);
+    state.focus = ![0, 1].includes(savedView?.overview);
+    if (!state.focus) state.view = savedView.overview;
     state.count = 1;
-    state.start = clamp(
-      Number(
-        query.get("month") ?? (year === now.getFullYear() ? now.getMonth() : 0),
-      ) || 0,
-      0,
-      11,
-    );
+    state.start =
+      Number.isInteger(month) && month >= 0 && month < 12
+        ? month
+        : year === now.getFullYear()
+          ? now.getMonth()
+          : 0;
   }
   familyButtons($("#people"), state.who, true);
 
@@ -181,13 +227,16 @@ async function init(familyButtons) {
     revision = data.revision;
     if (data.format !== 3) throw Error();
     state.plans = saved = data.plans;
+    const unsent = draft ? await draft(year).catch(() => null) : null;
+    if (unsent && JSON.stringify(unsent.plans) === JSON.stringify(data.plans)) {
+      await draft(year, null);
+    } else if (unsent) {
+      state.plans = unsent.plans;
+      saved = unsent.saved;
+      revision = unsent.revision;
+      enqueue(state.plans);
+    }
     render();
-    if (
-      mobile.matches &&
-      year === now.getFullYear() &&
-      (!query.has("month") || +query.get("month") === now.getMonth())
-    )
-      $("#mobileDays .today")?.scrollIntoView({ block: "center" });
     if (
       !mobile.matches &&
       year === now.getFullYear() &&
@@ -196,6 +245,7 @@ async function init(familyButtons) {
     )
       $("#board .today")?.scrollIntoView({ block: "center", inline: "center" });
     $("header").inert = false;
+    window.dispatchEvent(new Event("hourzo-ready"));
   } catch {
     fail("Не удалось открыть календарь. Проверь сервер и обнови страницу.");
   }
@@ -222,6 +272,7 @@ function startApp(views) {
     if (localFile) return;
     const ready = () =>
       !failed &&
+      !offline &&
       !waiting &&
       !$("#panel").open &&
       !state.drag &&
@@ -239,6 +290,8 @@ function startApp(views) {
         if (!res.ok) return;
         const data = await res.json();
         if (ready() && data.revision > revision) {
+          if (JSON.stringify(saved) !== JSON.stringify(data.plans))
+            window.dispatchEvent(new Event("hourzo-updated"));
           state.plans = saved = data.plans;
           revision = data.revision;
           historyStack = [];
@@ -286,6 +339,7 @@ function startApp(views) {
       document.addEventListener("visibilitychange", sync);
     } else setInterval(sync, 3500);
     window.addEventListener("focus", sync);
+    window.addEventListener("hourzo-sync", sync);
   });
 }
 

@@ -1,0 +1,13 @@
+/* Inherited by the settings and wishes shadow roots. */
+body {
+  --control-height:44px;
+  --control-radius:12px;
+  --control-accent:light-dark(#205941,#a1e2c3);
+  --control-on-accent:light-dark(#fff,#1f2422);
+  --control-ink:light-dark(#23312c,#f8f8f3);
+  --control-surface:light-dark(#fff,#202a24);
+  --control-stroke:1px solid color-mix(in srgb,var(--control-ink) 19%,transparent);
+  --control-focus:0 0 0 3px color-mix(in srgb,var(--control-accent) 10%,transparent);
+  --control-arrow:linear-gradient(45deg,transparent 49%,currentColor 50% 68%,transparent 69%),
+                  linear-gradient(-45deg,transparent 49%,currentColor 50% 68%,transparent 69%);
+}

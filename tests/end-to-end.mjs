@@ -1,3 +1,4 @@
+import {checkWishes} from "./wishes-cloud.mjs";
 import assert from "node:assert/strict";
 import { account } from "./cloud.mjs";
 import {
@@ -77,7 +78,10 @@ await owner(
 );
 assert.deepEqual((await owner(path)).people, []);
 await assert.rejects(m.load(), { status: 403 });
-await m.call({ op: "request", request: M.info });
+const qr=crypto.randomUUID().replaceAll("-","");
+await m.call({ op: "request", request: M.info, qr });
+assert.deepEqual(await o.call({op:"requests",qr:"0".repeat(32)}),[]);
+assert.equal((await o.call({op:"requests",qr})).length,1);
 await assert.rejects(o.approve("AAAA-BBBB-1234"));
 await o.approve(await pairingCode(id, M.info));
 assert.equal((await m.load()).records.length, 2);
@@ -93,6 +97,23 @@ await assert.rejects(f.approve(await pairingCode(id, T.info)));
 await o.change("guardian", friend.id);
 await f.approve(await pairingCode(id, T.info));
 assert.equal((await t.load()).name, "Secret family");
+// A trusted family admin and the owner can each recover the other.
+await owner(path + "/members", { userId: friend.id, role: "admin" });
+const newPhone = await makeDevice(id, friend.id, "phone");
+const phone = connect(friend, newPhone);
+await phone.call({ op: "request", request: newPhone.info });
+await o.approve(await pairingCode(id, newPhone.info));
+assert.equal((await phone.load()).name, "Secret family");
+const newBrowser = await makeDevice(id, owner.id, "browser");
+const browser = connect(owner, newBrowser);
+await browser.call({ op: "request", request: newBrowser.info });
+await phone.approve(await pairingCode(id, newBrowser.info));
+assert.equal((await browser.load()).records.length, 2);
+await browser.change("guardian", friend.id);
+const other = await makeDevice(id, owner.id, "phone");
+await connect(owner, other).call({ op: "request", request: other.info });
+await assert.rejects(phone.change("approve", other.info), { status: 403 });
+assert.equal((await phone.load()).records.length, 2);
 await o.change("remove", M.info.id);
 await assert.rejects(m.load(), { status: 403 });
 const emergency = connect(
@@ -135,6 +156,7 @@ await o.load();
 assert.equal((await cli.transport(base + "2027", change)).status, 200);
 assert.equal((await o.transport(base + "2027", change)).status, 409);
 assert.equal((await get(o, 2027)).plans[0].name, "Updated");
+await checkWishes(o,f,owner,friend,cli,R);
 await owner(path + "/members", { userId: friend.id, role: "remove" }, 409);
 await o.change("exclude", friend.id);
 await owner(path + "/members", { userId: friend.id, role: "remove" });

@@ -8,6 +8,8 @@ import {
   fingerprint,
 } from "../../packages/private/device.js";
 import { privateSession } from "../../packages/private/session.js";
+import { archive } from "./archive.js";
+import { wishStore } from "../../packages/private/wishes.js";
 import { fromExport } from "../../packages/private/document.js";
 
 function database() {
@@ -44,10 +46,45 @@ async function localDevice(family, uid) {
 export async function trusted(f, me) {
   const base = "/api/families/" + f.id + "/";
   const device = await localDevice(f.id, me.id);
-  const session = privateSession(base, device, me.name);
+  const cache = archive(device);
+  const session = privateSession(
+    base,
+    device,
+    me.name,
+    globalThis.fetch,
+    (packet) =>
+      cache
+        .save(packet)
+        .catch(() => window.dispatchEvent(new Event("hourzo-backup-error"))),
+  );
+  async function ideas(change) {
+    const doc = await session.load();
+    let items = doc.ideas || [];
+    if (!change) return items;
+    if (f.role === "viewer") throw Error("Read only");
+    if (change.remove) items = items.filter((i) => i.id !== change.remove);
+    else {
+      if (
+        !change.text?.trim() ||
+        change.text.length > 120 ||
+        items.length >= 500
+      )
+        throw Error("Invalid idea");
+      items = [
+        { id: crypto.randomUUID(), text: change.text, by: me.name },
+        ...items,
+      ];
+    }
+    await session.store("save", {
+      ...doc,
+      ideas: items,
+      revision: doc.revision + 1,
+    });
+    return items;
+  }
   const code = await pairingCode(f.id, device.info);
-  async function request() {
-    await session.call({ op: "request", request: device.info });
+  async function request(qr) {
+    await session.call({ op: "request", request: device.info, qr });
     return code;
   }
   async function prepare() {
@@ -55,6 +92,7 @@ export async function trusted(f, me) {
     return saveDevice(recovery);
   }
   const file = (source) => loadDevice(source, f.id, me.id, "recovery");
+  const wishes = wishStore(session, f.role === "viewer", me.name);
   async function restore(source) {
     const key = await file(source);
     const old = privateSession(base, key, me.name);
@@ -62,6 +100,10 @@ export async function trusted(f, me) {
     await request();
     await old.approve(code);
     await session.load();
+    // A legacy personal packet may still require its original file.
+    const { packet, locked } = await wishes.load();
+    if (locked && packet.devices.some(d => d.id === key.info.id))
+      await wishes.recover(source);
   }
   async function activate(raw, backup, mac) {
     const recovery = mac ? null : await file(backup);
@@ -80,5 +122,17 @@ export async function trusted(f, me) {
     await session.call({ op: "activate", packet });
     await session.load();
   }
-  return { ...session, request, prepare, restore, activate, file, code };
+  return {
+    ...session,
+    wishes,
+    ideas,
+    snapshots: cache.snapshots,
+    draft: cache.draft,
+    request,
+    prepare,
+    restore,
+    activate,
+    file,
+    code,
+  };
 }

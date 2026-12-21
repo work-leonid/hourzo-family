@@ -6,6 +6,7 @@
   />
   <link rel="icon" href="data:," />
   <title>Наш год · 2027</title>
+  <link rel="stylesheet" href="/client/styles/controls.css" />
   <link rel="stylesheet" href="/client/styles/calendar.css" />
   <header>
     <div class="brand">
@@ -33,6 +34,9 @@
       </button>
       <div id="filters" hidden></div>
       <div id="options" hidden>
+        <button id="quickText" class="add">Записать словами</button>
+        <button id="ideas" hidden>Идеи без даты</button>
+        <button id="review">Обзор семьи</button>
         <button id="windows">Свободные окна</button>
         <button id="history">История изменений</button>
         <button id="upcoming">Ближайшие события</button>
@@ -44,11 +48,15 @@
         ><button id="choose">Сделать основным</button
         ><button id="discard">Удалить вариант</button>
         <hr />
+        <button id="bin">Корзина</button>
+        <button id="appearance">Тема</button>
+        <button id="fullscreen">Во весь экран</button>
         <button id="today">Сегодня</button
         ><button id="print">Печать на A3</button>
       </div>
     </div>
   </header>
+  <div id="nextPlans" hidden></div>
   <div id="draft" hidden></div>
   <div id="modes" hidden></div>
   <dialog id="panel" aria-labelledby="panelTitle">
@@ -61,9 +69,11 @@
   <div id="notice" role="alert" hidden></div>
 
   <div id="scroll"><main id="board"></main></div>
+  <div id="mobileMonth"></div>
   <div id="mobileQuick">
     <button id="soon">Ближайшие события</button
     ><button id="now">Сегодня</button>
+    <button id="quickAdd" class="add"></button>
   </div>
   <div id="mobileDays"></div>
   <div id="tip" hidden></div>
@@ -89,6 +99,7 @@
         </svg>
       </button>
     </div>
+    <div id="phrase" hidden aria-live="polite"></div>
     <div class="when">
       <input id="from" type="hidden" /><input id="until" type="hidden" />
       <button
@@ -103,7 +114,7 @@
         </svg>
         <span></span>
       </button>
-      <label class="timeBox">
+      <div class="timeBox">
         <svg viewBox="0 0 24 24">
           <circle cx="12" cy="12" r="9" />
           <path d="M12 7v5l3 2" />
@@ -117,7 +128,10 @@
           aria-label="Время"
           maxlength="5"
         />
-      </label>
+        <button type="button" id="clearTime" aria-label="Без времени" hidden>
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18L18 6" /></svg>
+        </button>
+      </div>
     </div>
     <div id="flexRow" hidden>
       <label class="weekly"
@@ -145,10 +159,6 @@
     </div>
     <div id="clockPicker" hidden>
       <div id="quickTimes"></div>
-      <div class="pickerFooter">
-        <span>Введи 930 для 9:30</span
-        ><button type="button" id="clearTime">Без времени</button>
-      </div>
     </div>
     <div id="eventCity" hidden>
       <label><span id="cityLabel"></span><select id="eventZone"></select></label>
@@ -159,12 +169,18 @@
       <span id="ownerNames"></span>
     </div>
     <div class="choices">
-      <select aria-label="Тип события" id="category"></select>
-      <select aria-label="Повтор" id="repeat">
+      <button type="button" id="categoryButton" aria-expanded="false" aria-controls="choicePanel"></button>
+      <button type="button" id="repeatButton" aria-expanded="false" aria-controls="choicePanel"></button>
+      <select hidden aria-label="Тип события" id="category"></select>
+      <select hidden aria-label="Повтор" id="repeat">
         <option value="none">Без повтора</option>
         <option value="weekly">Каждую неделю</option>
         <option value="annual">Каждый год</option>
       </select>
+    </div>
+    <div id="choicePanel" hidden>
+      <input type="search" id="categorySearch" autocomplete="off" hidden />
+      <div id="choiceList"></div>
     </div>
     <input id="annual" type="checkbox" hidden /><input
       id="weekly"
@@ -201,6 +217,12 @@
           aria-label="Ссылка"
         /><a id="visit" target="_blank" rel="noopener noreferrer">Открыть</a>
       </div>
+      <details id="team" hidden>
+        <summary>Предложить семье</summary>
+        <label class="weekly"><input type="checkbox" id="proposal" />Предложить семье</label>
+        <div id="discussion"></div>
+        <input id="comment" maxlength="600" placeholder="Комментарий" />
+      </details>
     </details>
     <div class="actions">
       <div class="certainty">

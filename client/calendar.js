@@ -1,6 +1,6 @@
 import { schedule, freeWindows } from "../shared/planning.js";
 import { forPeople } from "../shared/events.js";
-import { state } from "./state.js";
+import { state, mobileKey } from "./state.js";
 import {
   clamp,
   $,
@@ -18,6 +18,7 @@ import {
   now,
   segments,
   eventColors,
+  assignTones,
   fmt,
   icon,
   period,
@@ -53,11 +54,12 @@ function jump(m, n = 1) {
   state.focus = true;
   state.count = n;
   state.start = clamp(m, 0, 12 - n);
+  if (mobile.matches) window.scrollTo(0, 0);
   render();
   transition();
   $("#scroll").scrollLeft = 0;
 }
-document.querySelectorAll("nav button").forEach(
+document.querySelectorAll("nav button:not(#wishes)").forEach(
   (b, i) =>
     (b.onclick = () => {
       state.view = i;
@@ -79,9 +81,27 @@ function render() {
   state.rows = [];
   $("#undo").disabled = !historyStack.length;
   document
-    .querySelectorAll("nav button")
+    .querySelectorAll("nav button:not(#wishes)")
     .forEach((b, i) => b.classList.toggle("on", i === state.view));
   const wide = state.focus;
+  if (mobile.matches && !state.printing && (!wide || state.count === 1)) {
+    try {
+      localStorage.setItem(
+        mobileKey(year),
+        JSON.stringify({
+          month: state.start,
+          overview: wide ? null : state.view,
+        }),
+      );
+      const url = new URL(location.href);
+      if (url.searchParams.has("month")) {
+        if (wide) url.searchParams.set("month", state.start);
+        else url.searchParams.delete("month");
+        if (url.href !== location.href)
+          history.replaceState(history.state, "", url);
+      }
+    } catch {}
+  }
   board.classList.toggle("zoomed", wide);
   $("nav").hidden = wide;
   if (wide) {
@@ -308,6 +328,7 @@ const ruler = document.createElement("canvas").getContext("2d");
 function paint(list, dirty) {
   board.classList.toggle("big", state.big);
   $("#mobileDays").classList.toggle("big", state.big);
+  if (assignTones(list)) dirty = null;
   const free = modes(list);
   const filterKey = JSON.stringify([
     state.compare,
@@ -589,26 +610,71 @@ function paint(list, dirty) {
       );
   }
   renderMobile(free);
+  if (list === state.plans) window.dispatchEvent(new Event("hourzo-painted"));
 }
 function renderMobile(free) {
   const root = $("#mobileDays");
+  const grid = $("#mobileMonth"),
+    add = $("#quickAdd");
   root.replaceChildren();
+  grid.replaceChildren();
   if (!mobile.matches || state.printing || !state.focus || state.count !== 1)
     return;
-  for (let d = D(state.start); d < D(state.start + 1); d++) {
+  const first = D(state.start),
+    end = D(state.start + 1);
+  const sunday = globalThis.planimo?.prefs.firstDay === 0;
+  const weekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+  for (let i = 0; i < 7; i++)
+    el(grid, "dow", weekdays[(i + (sunday ? 6 : 0)) % 7], "span");
+  const viewer = globalThis.planimo?.viewer;
+  function create(d, e) {
+    if (!viewer)
+      openEdit(
+        [
+          ...structuredClone(state.plans),
+          { a: d, b: d, name: "", kind: 0, c: 4 },
+        ],
+        state.plans.length,
+        e,
+      );
+  }
+  function select(d) {
+    grid
+      .querySelector('[aria-pressed="true"]')
+      ?.setAttribute("aria-pressed", "false");
+    grid
+      .querySelector('[data-day="' + d + '"]')
+      .setAttribute("aria-pressed", "true");
+    state.mobileDay = d;
+    add.textContent = "＋ " + fmt(d);
+    add.setAttribute("aria-label", "＋ Добавить событие" + " · " + dayLabel(d));
+    add.onclick = (e) => create(d, e);
+  }
+  for (let d = first; d < end; d++) {
     const items = calendarDays.get(d) || [];
-    const row = action(root, "", (e) => {
-      if (items.length) showAgenda(d, e, true);
-      else
-        openEdit(
-          [
-            ...structuredClone(state.plans),
-            { a: d, b: d, name: "", kind: 0, c: 4 },
-          ],
-          state.plans.length,
-          e,
-        );
+    const open = (e) => {
+      select(d);
+      if (items.length && !e.target.closest(".plus")) showAgenda(d, e, true);
+      else create(d, e);
+    };
+    const cell = action(grid, "", open);
+    cell.dataset.day = d;
+    cell.setAttribute("aria-pressed", "false");
+    cell.setAttribute(
+      "aria-label",
+      dayLabel(d) + " · " + countText(items.length),
+    );
+    if (d === first)
+      cell.style.gridColumnStart = ((weekday(d) - (sunday ? 0 : 1)) % 7) + 1;
+    if (weekday(d) > 5) cell.classList.add("weekend");
+    if (year === now.getFullYear() && d === today())
+      cell.setAttribute("aria-current", "date");
+    el(cell, "", date(d).getDate(), "span");
+    const marks = el(cell, "marks");
+    items.slice(0, 3).forEach(({ id }) => {
+      el(marks, "", "", "i").style.background = eventColors(state.plans[id])[2];
     });
+    const row = action(root, "", open);
     row.dataset.day = d;
     if (free.has(d)) row.classList.add("available");
     if (past(d)) row.classList.add("past");
@@ -616,7 +682,7 @@ function renderMobile(free) {
     el(
       row,
       "",
-      isToday ? "Сегодня · " + date(d).getDate() : dayLabel(d),
+      isToday ? "Сегодня" : weekdays[weekday(d) - 1] + " " + date(d).getDate(),
       "strong",
     );
     if (weekday(d) > 5) row.classList.add("weekend");
@@ -637,10 +703,36 @@ function renderMobile(free) {
         if (p.a <= d && p.b >= d && segments(p, d, d, state.plans).length)
           el(list, "mobileReference", "↔ " + displayName(p), "span");
       }
+    if (!list.childElementCount && !free.has(d) && !isToday)
+      row.classList.add("empty");
     el(row, "plus", "+");
     if (year === now.getFullYear() && d === D(now.getMonth(), now.getDate()))
       row.classList.add("today");
   }
+  const toggle = action(root, "", () => {
+    state.allDays = !state.allDays;
+    try {
+      localStorage.setItem(mobileKey(year) + ".empty", String(state.allDays));
+    } catch {}
+    update();
+  });
+  toggle.className = "showDays";
+  function update() {
+    root.classList.toggle("allDays", !!state.allDays);
+    toggle.textContent = state.allDays
+      ? "Скрыть пустые дни"
+      : "Показать все дни";
+    toggle.setAttribute("aria-expanded", String(!!state.allDays));
+  }
+  toggle.hidden = !root.querySelector(".empty");
+  update();
+  if (!root.querySelector("button:not(.empty):not(.showDays)")) {
+    const message = el(root, "emptyMonth", "В этом месяце событий нет");
+    root.insertBefore(message, toggle);
+  }
+  const selected =
+    state.mobileDay ?? (year === now.getFullYear() ? today() : first);
+  select(selected >= first && selected < end ? selected : first);
 }
 
 export { jump, refreshPlans, paint, render, planHeight };

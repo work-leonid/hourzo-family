@@ -1,4 +1,9 @@
 export const english = {
+  "Записать словами":"Quick entry","Идеи без даты":"Ideas","Обзор семьи":"Family overview","Корзина":"Trash","Тема":"Theme","Во весь экран":"Full screen","Ответственный":"Organiser","Предложить семье":"Propose to family","Комментарий":"Comment","Обсудить и назначить":"Discuss & assign",
+  "Нет связи. Правки зашифрованы на этом устройстве и ожидают синхронизации.":"Offline. Changes are encrypted on this device and waiting to sync.",
+  "Скрыть пустые дни": "Hide empty days",
+  "Показать все дни": "Show all days",
+  "В этом месяце событий нет": "No events this month",
   " · Изменения для всей серии": " · Edits apply to the entire series",
   " · ＋ Добавить": " · ＋ Add",
   " год для восстановления.": " to restore.",

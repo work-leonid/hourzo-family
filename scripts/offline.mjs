@@ -9,10 +9,10 @@ const { outputFiles } = await build({
 });
 const html = readFileSync("client/index.html", "utf8")
   .replace(
-    /<link [^>]*calendar\.css"\s*\/?\s*>/,
-    () =>
+    /<link [^>]*(controls|calendar)\.css"\s*\/?\s*>/g,
+    (_, name) =>
       "<style>" +
-      readFileSync("client/styles/calendar.css", "utf8") +
+      readFileSync(`client/styles/${name}.css`, "utf8") +
       "</style>",
   )
   .replace(

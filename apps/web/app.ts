@@ -23,9 +23,7 @@ type Details = {
   people: string[];
   members: { name: string; role: Role; userId: string }[];
 };
-installClearance(
-  document.querySelector<HTMLMetaElement>('meta[name="hourzo-site"]')?.content,
-);
+installClearance(document.querySelector<HTMLMetaElement>('meta[name="hourzo-site"]')?.content);
 const root = document.querySelector<HTMLElement>("#app")!;
 let lang =
   localStorage.lang || (navigator.language.startsWith("ru") ? "ru" : "en");
@@ -33,7 +31,13 @@ const t = (en: string, ru: string) => (lang === "ru" ? ru : en);
 const query = new URLSearchParams(location.search);
 const code = location.hash.slice(1);
 if (/^[\da-f-]{72}$/.test(code)) {
+  sessionStorage.removeItem("hourzoPair");
   sessionStorage.invite = code;
+  history.replaceState(null, "", location.pathname);
+}
+if (/^pair=[a-f0-9-]{36}\.[a-f0-9]{32}$/.test(code)) {
+  sessionStorage.removeItem("invite");
+  sessionStorage.hourzoPair = code.slice(5);
   history.replaceState(null, "", location.pathname);
 }
 const error = document.createElement("p");
@@ -181,9 +185,32 @@ function screen(title: string) {
   );
   node("h1", root, title);
 }
+function validYear(value: string | null): value is string {
+  return value !== null && /^20[0-9]{2}$/.test(value);
+}
+function restoreYear(userId: string, familyId: string) {
+  const key = "hourzo.year." + userId + "." + familyId;
+  const url = new URL(location.href);
+  const year = url.searchParams.get("year");
+  try {
+    if (validYear(year)) {
+      localStorage.setItem(key, year);
+      return;
+    }
+    const saved = localStorage.getItem(key);
+    if (validYear(saved)) {
+      url.searchParams.set("year", saved);
+      history.replaceState(history.state, "", url);
+    }
+  } catch {
+    // Storage can be disabled. The calendar still has its normal default.
+  }
+}
 async function login() {
   screen(
-    sessionStorage.invite
+    sessionStorage.hourzoPair
+      ? t("Sign in to connect your phone", "Войдите для подключения телефона")
+      : sessionStorage.invite
       ? t("Join your family", "Войти в семейный календарь")
       : t("Plan your year together", "Планируйте год вместе"),
   );
@@ -193,7 +220,7 @@ async function login() {
       button(root, t("Continue with ", "Войти через ") + service, async () => {
         const { url } = await request("/auth/sign-in/social", {
           provider: service.toLowerCase(),
-          callbackURL: location.origin + "/",
+          callbackURL: location.origin + "/" + (validYear(query.get("year")) ? "?year=" + query.get("year") : ""),
         });
         location.assign(url);
       });
@@ -327,6 +354,118 @@ async function closeSettings() {
   if (settingsDialog?.open) settingsDialog.close();
   else location.assign(calendarURL());
 }
+type Joined = {
+  id: string;
+  name: string;
+  userId: string;
+  joined: number | null;
+};
+async function connectedMembers() {
+  if (!session) return null;
+  const doc = await session.load();
+  return new Set<string>(
+    doc.devices
+      .filter(
+        (d: { kind: string }) => d.kind === "phone" || d.kind === "browser",
+      )
+      .map((d: { uid: string }) => d.uid),
+  );
+}
+function joinNotices(
+  api: string,
+  account: () => void,
+  dialog: HTMLDialogElement,
+) {
+  const tray = node("aside", document.body, "", "join-notice");
+  tray.hidden = true;
+  tray.setAttribute("aria-live", "polite");
+  let busy = false,
+    last = 0,
+    retry = 0;
+  async function refresh() {
+    if (document.hidden || dialog.open) return;
+    clearTimeout(retry);
+    if (busy || Date.now() - last < 1000) {
+      retry = window.setTimeout(refresh, 1000);
+      return;
+    }
+    last = Date.now();
+    busy = true;
+    try {
+      const [item] = await request<Joined[]>(api + "/joins");
+      if (!item) {
+        tray.hidden = true;
+        delete tray.dataset.key;
+        tray.replaceChildren();
+        return;
+      }
+      const connected = (await connectedMembers())?.has(item.userId) ?? true;
+      if (dialog.open) return;
+      const key = item.id + connected;
+      if (tray.dataset.key === key) return;
+      tray.dataset.key = key;
+      tray.replaceChildren();
+      const text = node("div", tray);
+      node(
+        "strong",
+        text,
+        t(
+          item.name + " joined the calendar",
+          "Приглашение принято · " + item.name,
+        ),
+      );
+      node(
+        "small",
+        text,
+        connected
+          ? t("Calendar access is active", "Доступ к календарю открыт")
+          : t("Device confirmation needed", "Нужно подтвердить устройство"),
+      );
+      const acknowledge = async () => {
+        await request(api + "/joins", { id: item.id });
+        tray.hidden = true;
+        tray.replaceChildren();
+        delete tray.dataset.key;
+        last = 0;
+        void refresh();
+      };
+      button(
+        tray,
+        connected
+          ? t("View access", "К доступу")
+          : t("Connect device", "Подключить"),
+        async () => {
+          account();
+          if (!connected) {
+            const pair =
+              dialog.querySelector<HTMLDetailsElement>(".pair-input");
+            if (pair) {
+              pair.open = true;
+              pair.querySelector("input")?.focus();
+            }
+          } else
+            dialog
+              .querySelector(".member")
+              ?.scrollIntoView({ block: "nearest" });
+          await acknowledge();
+        },
+      );
+      const close = button(tray, "×", acknowledge, "dismiss");
+      close.setAttribute("aria-label", t("Dismiss", "Закрыть"));
+      tray.hidden = false;
+    } catch {
+      tray.hidden = true;
+      delete tray.dataset.key;
+    } finally {
+      busy = false;
+    }
+  }
+  void refresh();
+  window.addEventListener("focus", refresh);
+  document.addEventListener("visibilitychange", refresh);
+  dialog.addEventListener("close", refresh);
+  setInterval(refresh, 45000);
+}
 function settings(me: Me, f: Family, details: Details) {
   const admin = f.role === "owner" || f.role === "admin",
     owner = f.role === "owner",
@@ -344,6 +483,7 @@ function settings(me: Me, f: Family, details: Details) {
     "aria-label",
     t("Back to calendar", "Вернуться в календарь"),
   );
+  if(session)security.pairing(root,f,session);
   const columns = node("div", root, "", "columns");
   const family = node("section", columns);
   const preferences = node("section", columns);
@@ -361,13 +501,19 @@ function settings(me: Me, f: Family, details: Details) {
   };
   node("h2", family, t("Access", "Доступ"));
   const members = node("div", family);
+  let connected:Set<string>|null=null;
   function renderMembers(list: Details["members"]) {
     members.replaceChildren();
     for (const m of list) {
       const row = node("div", members, "", "row member");
       node("b", row, m.name.slice(0, 1).toUpperCase(), "initial").ariaHidden =
         "true";
-      node("span", row, m.name);
+      const identity=node("div",row,"","member-identity");
+      node("span",identity,m.name);
+      if(admin && m.userId!==me.id && connected){
+        const ready=connected.has(m.userId);
+        node("small",identity,ready?t("Device connected","Устройство подключено"):t("Awaiting device confirmation","Ждёт подтверждения устройства"),ready?"connected":"pending");
+      }
       if (
         admin &&
         m.userId !== me.id &&
@@ -404,6 +550,11 @@ function settings(me: Me, f: Family, details: Details) {
     }
   }
   renderMembers(details.members);
+  if(admin&&session)void connectedMembers().then(ids=>{
+    if(!members.isConnected)return;
+    connected=ids;
+    renderMembers(details.members);
+  }).catch(()=>{});
   // Someone may have joined since this calendar was opened.
   if (settingsDialog)
     request<Details>(api)
@@ -589,7 +740,7 @@ function settings(me: Me, f: Family, details: Details) {
   status.setAttribute("role", "status");
   let saved = Array.from(prefs.querySelectorAll("select"), (el) => el.value);
   prefs.onsubmit = (e) => e.preventDefault();
-  prefs.onchange = () => {
+  prefs.onchange = (event) => {
     const values = Array.from(
       prefs.querySelectorAll("select"),
       (el) => el.value,
@@ -625,6 +776,11 @@ function settings(me: Me, f: Family, details: Details) {
     });
     saves = task;
   };
+  if (matchMedia("(max-width:700px)").matches && !matchMedia("(display-mode: standalone)").matches) {
+    const install = node("details", preferences);
+    node("summary", install, t("Add to Home Screen", "На экран «Домой»"));
+    node("small", install, t("In Safari, tap Share → Add to Home Screen. In Chrome on Android, open ⋮ → Add to Home screen. You may need to confirm this device again.", "В Safari нажмите «Поделиться» → «На экран Домой». В Chrome на Android откройте ⋮ → «Добавить на главный экран». При первом запуске может понадобиться повторное подтверждение."));
+  }
   const calendars = node("details", bottom);
   node("summary", calendars, t("Calendars", "Календари"));
   for (const fam of me.families)
@@ -767,6 +923,7 @@ function settings(me: Me, f: Family, details: Details) {
 }
 async function init() {
   document.documentElement.lang = lang;
+  document.documentElement.dataset.theme = localStorage.getItem("hourzo.theme") || "auto";
   const me = await request<Me>("/me");
   if (!me) return login();
   lang = me.prefs.lang || lang;
@@ -811,6 +968,18 @@ async function init() {
   addEventListener("pageshow", (e) => {
     if (e.persisted) location.reload();
   });
+  const [pairFamily, qr] = (sessionStorage.getItem("hourzoPair") || "").split(".");
+  if(pairFamily){
+    if(!me.families.some(item=>item.id===pairFamily)){
+      screen(t("Use your calendar account","Войдите в аккаунт календаря"));
+      node("p",root,me.email);
+      node("small",root,t("This account has no access. Sign in with the Google account you use for this calendar or accept your invitation first.","У этого аккаунта нет доступа. Выберите Google-аккаунт календаря или сначала примите приглашение."));
+      button(root,t("Switch account","Сменить аккаунт"),logout,"primary");
+      button(root,t("Cancel","Отмена"),()=>{sessionStorage.removeItem("hourzoPair");location.assign("/")});
+      return;
+    }
+    localStorage.family=pairFamily;
+  }
   const f =
     me.families.find((x) => x.id === localStorage.family) || me.families[0];
   if (!f) {
@@ -832,20 +1001,28 @@ async function init() {
   const details = await request<Details>(api);
   if(!details.active&&f.role==="owner"&&f.name===setupName)return create(me,f);
   if(details.active){
-    session=await security.unlock(f,me,details);
+    session=await security.unlock(f,me,details,qr);
     if(!session)return;
   }
+  sessionStorage.removeItem("hourzoPair");
   if (query.has("settings")) {
     window.onkeydown = (e) => {
       if (e.key === "Escape" && !e.isComposing) closeSettings();
     };
     return settings(me, f, details);
   }
+  restoreYear(me.id, f.id);
   const viewer = f.role === "viewer";
   Object.assign(globalThis, {
     planimo: {
+      viewKey: "hourzo.mobile." + me.id + "." + f.id,
       api: "/api" + api + "/",
       transport:session?.transport,
+      actor: me.name,
+      uid: me.id,
+      ideas:session?.ideas,
+      snapshots:session?.snapshots,
+      draft:session?.draft,
       people: details.people,
       prefs: me.prefs,
       viewer,
@@ -898,7 +1075,75 @@ async function init() {
     '<svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M10 2h4l.7 2.7 1.6.7 2.4-1.4 2.8 2.8-1.4 2.4.7 1.6 2.2.6v3.2l-2.5.7-.7 1.5 1.2 2.1-2.6 2.6-2.3-1.3-1.5.6-.6 2.2h-4l-.6-2.2-1.5-.6-2.3 1.3L3 18.9l1.2-2.1-.7-1.5-2.5-.7v-3.2l2.2-.6.7-1.6-1.4-2.4L5.3 4l2.4 1.4 1.6-.7Z"/><circle cx="12" cy="12.5" r="3.6"/></svg>';
   link.setAttribute("aria-label", t("Family settings", "Семья и настройки"));
   link.onclick = account;
+  if(f.role==="owner"||f.role==="admin")joinNotices(api,account,dialog);
+  const more = document.querySelector<HTMLButtonElement>("#more")!;
+  more.disabled = true;
   await import("/" + lang + ".js");
+  more.disabled = false;
+  if (session) {
+    const wishes = session.wishes;
+    const nav = document.querySelector("header nav")!;
+    const label = t("Wishes", "Желания");
+    const launch = node("button", nav as HTMLElement, label);
+    launch.id = "wishes";
+    const options = document.querySelector<HTMLElement>("#options")!;
+    if (!viewer) {
+      const planner = node("button", options, t("Personal planner", "Ежедневник"));
+      planner.id = "planner";
+      document.querySelector("#ideas")!.before(planner);
+      planner.onclick = async () => {
+        options.hidden = true;
+        planner.disabled = true;
+        try {
+          const { openPlanner } = await import("./planner.js");
+          await openPlanner(wishes, lang);
+        } catch {
+          alert(t("Cannot open your personal planner. Check device access.", "Не удалось открыть ежедневник. Проверьте доступ устройства к личным данным."));
+        } finally { planner.disabled = false; }
+      };
+    }
+    const shortcut = node("button", options, label);
+    shortcut.id = "wishShortcut";
+    document.querySelector("#ideas")!.before(shortcut);
+    const module = import("./wishes.js");
+    let leave: (() => void) | undefined;
+    let pending = false;
+    const route = () => new URL(location.href).searchParams.get("view") === "wishes";
+    function setRoute(active: boolean, push = false) {
+      const url = new URL(location.href);
+      if (active) url.searchParams.set("view","wishes");
+      else url.searchParams.delete("view");
+      if (push) history.pushState(history.state, "", url);
+      else history.replaceState(history.state, "", url);
+    }
+    const openWishes = async (eventId?: string, fromHistory = false) => {
+      if (leave || pending) return;
+      options.hidden = true;
+      pending = true;
+      try {
+        const board = await module;
+        if (!eventId && !fromHistory) setRoute(true, true);
+        const onExit = () => {
+          leave = undefined;
+          if (!eventId && route()) setRoute(false);
+          launch.removeAttribute("aria-current");
+        };
+        if (!eventId) launch.setAttribute("aria-current", "page");
+        leave = board.openWishes(wishes, me.id, details.members, viewer, t,
+          Number(document.querySelector<HTMLSelectElement>("#year")!.value),eventId,
+          onExit);
+      } catch {
+        alert(t("Could not load wishes. Try again.", "Не удалось открыть желания. Попробуйте ещё раз."));
+      } finally { pending = false; }
+    };
+    nav.querySelectorAll("button:not(#wishes)").forEach(button =>
+      button.addEventListener("click", () => leave?.(), true));
+    launch.onclick = shortcut.onclick = () => openWishes();
+    window.addEventListener("popstate", () => route() ? openWishes(undefined, true) : leave?.());
+    Object.assign(Reflect.get(globalThis, "planimo"), {openWishes});
+    module.then(board => board.prepareWishes(wishes));
+    if (route()) await openWishes(undefined, true);
+  }
 }
 init().catch(handle);
 export {};

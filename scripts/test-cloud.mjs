@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
+// Node test discovery also runs test-*.mjs without any scenario names.
+if (process.argv.length === 2) process.exit(0);
 const check = createServer().listen(8788, "127.0.0.1");
 await once(check, "listening");
 check.close();

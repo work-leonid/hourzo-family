@@ -1,3 +1,5 @@
+import {checkFamilyWishes,checkWishes} from "./wishes-browser.mjs";
+import jsQR from "jsqr";
 import { chromium } from "playwright-core";
 import { localCode } from "./cloud.mjs";
 import { readFileSync } from "node:fs";
@@ -7,7 +9,7 @@ const browser = await chromium.launch({ channel: "chrome" });
 const errors = [];
 const samEmail = "sam" + crypto.randomUUID() + "@example.org";
 async function page(name, mobile = false, link = "/") {
-  const p = await browser.newPage({
+  const context = await browser.newContext({
     viewport: mobile
       ? { width: 390, height: 844 }
       : { width: 1400, height: 900 },
@@ -16,6 +18,7 @@ async function page(name, mobile = false, link = "/") {
     timezoneId: mobile ? "Asia/Dubai" : "Europe/London",
     locale: mobile ? "ru-RU" : "en-US",
   });
+  const p = await context.newPage();
   p.setDefaultTimeout(5000);
   p.on("pageerror", (e) => {
     errors.push(e.message);
@@ -51,6 +54,47 @@ try {
   const backup={name:"recovery.json",mimeType:"application/json",buffer:readFileSync(saved)};
   await a.locator("input[type=file]").setInputFiles(backup);
   await a.waitForSelector("#board .row");
+  const years = await a.locator("#year option").evaluateAll(options => options.map(o=>o.value));
+  await a.selectOption("#year", years[2]);
+  await a.waitForURL(origin + "/?year=" + years[2]);
+  await a.waitForSelector("#board .row");
+  await a.goto(origin + "/");
+  await a.waitForSelector("#board .row");
+  assert.equal(await a.inputValue("#year"), years[2]);
+  await a.goto(origin + "/?year=2027");
+  await a.waitForSelector("#board .row");
+  assert.equal(await a.inputValue("#year"), "2027");
+  await a.goto(origin + "/?year=bad");
+  await a.waitForSelector("#board .row");
+  assert.equal(await a.inputValue("#year"), "2027");
+  await checkWishes(a);
+  let automaticRequests = 0;
+  const observe = req => {
+    if (/\/(suggest|interpret)$/.test(req.url())) automaticRequests++;
+  };
+  a.on("request", observe);
+  await a.click("#more");
+  await a.click("#quickText");
+  assert.equal(await a.locator("#quick-privacy").count(), 0);
+  for (const entry of ["Catch up over espresso", "Turkey for a week in winter"]) {
+    await a.fill("#panel .query", entry);
+    await a.waitForTimeout(1100);
+  }
+  assert.equal(automaticRequests, 0);
+  a.off("request", observe);
+  await a.keyboard.press("Escape");
+  await a.click("#more");
+  await a.click("#quickText");
+  await a.fill("#panel .query","Turkey for a week in winter");
+  await a.keyboard.press("ArrowDown");
+  assert.match(await a.locator("#panel [aria-selected=true]").innerText(), /Feb 1 .*Feb 7 .*7 days/);
+  await a.keyboard.press("Enter");
+  assert.equal(await a.inputValue("#from"),"2027-02-01");
+  assert.equal(await a.innerText("#dateButton span"),"February 1–7");
+  assert.equal(await a.innerText("#flexLength option[value='1']"),"1 day");
+  await a.locator(".draftRange").waitFor();
+  await a.keyboard.press("Escape");
+  await a.locator(".draftRange").waitFor({state:"detached"});
   await a.locator(".brand h1").click();
   assert.equal(await a.locator("dialog[open]").count(), 0);
   await a.locator(".profile").click();
@@ -97,23 +141,35 @@ try {
   await b.getByText("Присоединиться", { exact: true }).click();
   await b.waitForSelector(".pair-code");
   const pair=await b.locator(".pair-code").textContent();
-  await a.locator(".profile").click();
+  await a.bringToFront();
+  await a.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await a.locator(".join-notice").filter({hasText:"Sam joined the calendar"}).waitFor();
+  await a.locator(".join-notice").getByText("Connect device",{exact:true}).click();
+  await a.locator(".join-notice").waitFor({state:"hidden"});
   await a
     .getByRole("dialog")
     .getByText("Sam", { exact: true })
     .first()
     .waitFor();
   await a.locator(".member").filter({ hasText: "Sam" }).waitFor();
-  await a.getByText("Security",{exact:true}).click();
-  await a.getByPlaceholder("Code on new device").fill(pair);
+  await b.locator(".pair-time").filter({hasText:/Осталось/}).waitFor();
+  await b.getByText(/Покажите код владельцу/).waitFor();
+  await b.screenshot({path:"test-results/pair-mobile.png"});
+  await b.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:{writeText:async value=>{window.pairCopy=value}}}));
+  await b.getByText("Скопировать код",{exact:true}).click();
+  assert.ok(await b.evaluate(value=>window.pairCopy===value,pair));
+  await b.getByText("Скопировано ✓",{exact:true}).waitFor();
+  await a.locator(".member .pending").waitFor();
+  await a.getByPlaceholder("Code on new device").waitFor();
+  await a.getByPlaceholder("Code on new device").fill(pair.toLowerCase().replaceAll("-"," "));
   a.once("dialog",d=>d.accept());
   await a.getByText("Connect",{exact:true}).click();
   await a.locator(".settings").waitFor({state:"hidden"});
-  await b.getByText("Проверить доступ",{exact:true}).click();
-  await b.waitForSelector("#mobileDays button");
+
+  await b.waitForSelector("#mobileMonth button", {timeout:15000});
   assert.equal(a.url(), origin + "/?year=2027");
   await b.goto(origin + "/?year=2027&month=6");
-  await b.locator("#mobileDays button").nth(8).click();
+  await b.locator("#mobileMonth button").nth(8).click();
   await b.locator("form input").first().fill("Picnic");
   await b.fill("#time", "1530");
   await b.keyboard.press("Enter");
@@ -156,17 +212,19 @@ try {
   await b.getByLabel("Язык").selectOption("en");
   await b.getByLabel("Начало недели").selectOption("0");
   await b.keyboard.press("Escape");
-  await b.waitForSelector('html[lang="en"] #mobileDays button');
+  await b.waitForSelector('html[lang="en"] #mobileMonth button');
   assert.equal(await b.locator("html").getAttribute("lang"), "en");
   await b
     .locator("#mobileDays")
     .getByText(/15:30 Dubai · 15:30 Baku/)
     .waitFor();
-  await b.locator("#mobileDays button").first().click();
+  await checkFamilyWishes(a,b);
+  await b.locator("#mobileMonth button").first().click();
   await b.locator("#dateButton").click();
   assert.equal(await b.locator("#gridDays span").first().textContent(), "Su");
   // Access must disappear even with a plan editor open.
   await a.locator(".profile").click();
+  await a.locator(".member .connected").waitFor();
   a.once("dialog", (d) => d.accept());
   await a
     .getByRole("combobox", { name: "Sam", exact: true })
@@ -176,13 +234,111 @@ try {
   await b.goto(origin + "/?settings");
   await b.getByText("Sign out", { exact: true }).click();
   await b.waitForSelector("input[type=email]");
+  await a.goto(origin+"/?year=2027");
+  await a.locator(".profile").click();
+  await a.getByText("Connect a device",{exact:true}).click();
+  await a.getByText("Connect phone with QR",{exact:true}).click();
+  const canvas=a.locator(".qr-area canvas");
+  await canvas.waitFor();
+  await a.screenshot({path:"test-results/qr-settings.png"});
+  const pixels=await canvas.evaluate(c=>({size:c.width,data:Array.from(c.getContext('2d').getImageData(0,0,c.width,c.height).data)}));
+  const linkQR=jsQR(Uint8ClampedArray.from(pixels.data),pixels.size,pixels.size).data;
+  assert.equal(new URL(linkQR).origin,origin);
+  assert.match(new URL(linkQR).hash,/^#pair=[a-f0-9-]{36}\.[a-f0-9]{32}$/);
+  const scanCtx=await browser.newContext({storageState:await a.context().storageState(),viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  const phone=await scanCtx.newPage();
+  await phone.goto(linkQR);
+  await phone.locator(".pair-code").waitFor();
+  assert.equal(new URL(phone.url()).hash,"");
+  await a.locator(".qr-check .pair-code").waitFor({timeout:12000});
+  assert.equal(await phone.locator(".pair-code").textContent(),await a.locator(".qr-check .pair-code").textContent());
+  assert.equal(await phone.locator("#mobileDays button").count(),0);
+  await a.getByText("Codes match · Connect",{exact:true}).click();
+  await phone.waitForSelector("#mobileMonth button",{timeout:15000});
+  await phone.goto(origin+"/?year=2027&month=6");
+  await phone.waitForSelector("#mobileMonth button");
+  assert.equal(await phone.locator("#mobileMonth button").count(),31);
+  await phone.click("#more");
+  await phone.click("#wishShortcut");
+  await phone.locator("section.board").getByText("Найти работу").waitFor({timeout:12000});
+  await phone.keyboard.press("Escape");
+  await phone.screenshot({path:"test-results/mobile-month.png"});
+  await phone.locator("#mobileDays .showDays").click();
+  assert.equal(await phone.locator("#mobileDays button[data-day]:visible").count(),31);
+  await phone.locator("#scope select").selectOption("7");
+  await phone.goto(origin+"/");
+  await phone.waitForSelector("#mobileMonth button");
+  assert.equal(await phone.locator("#scope select").inputValue(),"7");
+  await phone.locator("#quickAdd").click();
+  await phone.waitForSelector("form:not([hidden])");
+  await phone.locator("form input").first().fill("Offline trip");
+  await phone.locator("#notes summary").first().click();
+  await phone.locator("#team summary").click();
+  await phone.locator("#comment").fill("Which hotel?");
+  await phone.locator("#proposal").check();
+  assert.equal(await phone.locator("#responsible").count(),0);
+  await phone.screenshot({path:"test-results/editor-expanded.png"});
+  assert.ok(await phone.locator("form").evaluate(f=>f.scrollWidth<=f.clientWidth && f.getBoundingClientRect().bottom<=innerHeight));
+  await scanCtx.setOffline(true);
+  await phone.locator("form button[type=submit]").click();
+  await phone.locator("#notice").filter({hasText:/Offline/}).waitFor({timeout:4000});
+  await scanCtx.setOffline(false);
+  await phone.locator("#notice").waitFor({state:"hidden",timeout:14000});
+  await phone.reload();
+  await phone.locator("#mobileDays").getByText(/Offline trip/).waitFor({timeout:5000});
+  await phone.locator("#mobileMonth button").first().click();
+  await phone.locator("#agenda .entry").first().click();
+  if(!await phone.locator("#discussion").isVisible())await phone.locator("#team summary").click();
+  assert.match(await phone.locator("#discussion").textContent(),/Which hotel/);
+  await phone.keyboard.press("Escape");
+  const recovered=await phone.evaluate(async()=>{const copies=await window.planimo.snapshots();return (await copies[0].read(2027)).some(p=>p.name==="Offline trip")});
+  assert.equal(recovered,true);
+  await phone.locator("#more").click();
+  await phone.locator("#ideas").click();
+  await phone.locator("#panel .query").fill("Camping");
+  await phone.locator("#panel .query").press("Enter");
+  await phone.locator("#panel .result").filter({hasText:"Camping"}).waitFor({timeout:5000});
+  await phone.keyboard.press("Escape");
+  await phone.reload();
+  await phone.locator("#more").click();
+  await phone.locator("#ideas").click();
+  await phone.locator("#panel .result").filter({hasText:"Camping"}).waitFor({timeout:5000});
+  assert.ok(await phone.evaluate(async()=>{const rows=await fetch("/api/me?section=logins").then(r=>r.json());return rows.some(row=>row.current)&&rows.every(row=>!row.id&&!row.token)}));
+  assert.equal(await phone.evaluate(async()=>{
+    await navigator.serviceWorker.register("/app.js",{type:"module"});
+    const registration=await navigator.serviceWorker.ready;
+    if(registration.active.state!=="activated")await new Promise(resolve=>registration.active.addEventListener("statechange",resolve,{once:true}));
+    return registration.active.state;
+  }),"activated");
+  await scanCtx.close();
   const extra=await browser.newContext({storageState:await a.context().storageState()});
   const restored=await extra.newPage();
+  await restored.clock.install();
   await restored.goto(origin+"/?year=2027");
   await restored.locator(".pair-code").waitFor();
-  await restored.getByText("Use recovery file",{exact:true}).click();
+  await restored.locator(".pair-time").filter({hasText:/Time left/}).waitFor();
+  await restored.screenshot({path:"test-results/pair-owner.png"});
+  await restored.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:{writeText:async value=>{window.copiedPrompt=value}}}));
+  await restored.getByText("Started in Codex on your Mac?",{exact:true}).click();
+  await restored.getByText("Copy request for Codex",{exact:true}).click();
+  const deviceCode=await restored.locator(".pair-code").textContent();
+  assert.ok(await restored.evaluate(code=>window.copiedPrompt.includes(code),deviceCode));
+  await restored.clock.fastForward(901000);
+  assert.ok(await restored.locator(".pair-codex").isHidden());
+  await restored.getByText("Request again",{exact:true}).click();
+  await restored.locator(".pair-code").waitFor();
+
+  await restored.getByText("Lost access to all browsers?",{exact:true}).click();
+  await restored.getByText("Recover from Mac Keychain",{exact:true}).click();
+  await restored.getByText("Copy recovery request",{exact:true}).click();
+  assert.ok(await restored.evaluate(code=>window.copiedPrompt.includes("Keychain")&&!window.copiedPrompt.includes(code),deviceCode));
   await restored.locator("input[type=file]").setInputFiles(backup);
   await restored.waitForSelector("#board .row");
+  await restored.click("#wishes");
+  const restoredBoard = restored.locator("section.board");
+  await restoredBoard.getByRole("button", {name:"Найти работу", exact:true}).waitFor({timeout:8000});
+  assert.equal(await restoredBoard.getByText("Personal key").count(), 0);
+  assert.equal(await restoredBoard.getByText("Unlock private wishes").count(), 0);
   await extra.close();
   assert.deepEqual(errors, []);
   console.log("Mobile invite, addition, edit and live sync OK");

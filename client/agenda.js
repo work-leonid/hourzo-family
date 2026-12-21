@@ -8,6 +8,7 @@ import {
   eventColors,
   clamp,
   board,
+  tip,
   mark,
 } from "./common.js";
 import { state } from "./state.js";
@@ -17,13 +18,48 @@ import { openEdit } from "./editor.js";
 const agenda = $("#agenda");
 let previewDay = null;
 const calendarDays = new Map();
+let hoverTimer;
 function closeAgenda() {
+  clearTimeout(hoverTimer);
+  if (!state.drag) tip.hidden = true;
   state.pinned = false;
   previewDay = null;
   agenda.hidden = true;
   point(null);
 }
-function showAgenda(d, e, lock) {
+// Anchor previews to the date, even when the pointer crosses a bar or its handles.
+function previewDate(d, e) {
+  if (board.querySelector(".day.pointed")?.dataset.day === String(d)) return;
+  closeAgenda();
+  point(d);
+  const { clientX, clientY } = e;
+  hoverTimer = setTimeout(() => {
+    const cell = board.querySelector(".day.pointed");
+    if (!cell || state.drag || state.pinned) return;
+    const rect = cell.getBoundingClientRect();
+    const anchor = rect.height > innerHeight / 2
+      ? {left: clientX, right: clientX, top: clientY - 6, bottom: clientY + 6}
+      : rect;
+    if (calendarDays.has(d)) {
+      showAgenda(d, { clientX, clientY }, false, anchor);
+    } else {
+      tip.textContent = dayLabel(d) + " · ＋ Добавить";
+      tip.hidden = false;
+      positionPreview(tip, anchor);
+    }
+  }, 120);
+}
+function positionPreview(element, rect) {
+  const w = element.offsetWidth, h = element.offsetHeight;
+  const width = document.documentElement.clientWidth;
+  const height = document.documentElement.clientHeight;
+  const x = (rect.left + rect.right - w) / 2;
+  const y = rect.bottom + h + 14 <= height || rect.top < h + 14
+    ? rect.bottom + 7 : rect.top - h - 7;
+  element.style.left = Math.round(clamp(x, 6, width - w - 6)) + "px";
+  element.style.top = Math.round(clamp(y, 6, height - h - 6)) + "px";
+}
+function showAgenda(d, e, lock, rect) {
   const items = calendarDays.get(d) || [];
   const anchor = { clientX: e.clientX, clientY: e.clientY };
   if (lock || previewDay !== d) {
@@ -73,6 +109,7 @@ function showAgenda(d, e, lock) {
       );
     agenda.hidden = false;
   }
+  if (!lock) return positionPreview(agenda, rect);
   const w = agenda.offsetWidth,
     h = agenda.offsetHeight;
   agenda.style.left =
@@ -89,7 +126,7 @@ function point(day) {
   if (old && old.dataset.day === String(day)) return;
   old?.classList.remove("pointed");
   if (day != null)
-    board.querySelector('[data-day="' + day + '"]')?.classList.add("pointed");
+    board.querySelector('.day[data-day="' + day + '"]')?.classList.add("pointed");
 }
 
-export { closeAgenda, calendarDays, showAgenda, mark, point, agenda };
+export { previewDate, closeAgenda, calendarDays, showAgenda, mark, point, agenda };
