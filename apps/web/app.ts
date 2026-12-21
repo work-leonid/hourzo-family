@@ -1,3 +1,4 @@
+import {securityUI} from "./security.js";
 import { bindDialog } from "../../shared/dialog.js";
 import { city, cityOptions, deviceCity } from "../../shared/clock.js";
 type Role = "owner" | "admin" | "member" | "viewer";
@@ -16,6 +17,7 @@ type Me = {
   families: Family[];
 };
 type Details = {
+  active?:boolean;
   files: boolean;
   people: string[];
   members: { name: string; role: Role; userId: string }[];
@@ -264,7 +266,10 @@ async function logout() {
   localStorage.removeItem("family");
   location.assign("/");
 }
-function create(me: Me) {
+const security=securityUI({node,button,t,request,screen,root,logout,handle,enter});
+let session:Awaited<ReturnType<typeof security.unlock>>;
+const setupName="Hourzo · setup pending";
+function create(me: Me, pending?:Family) {
   screen(t("Your family calendar", "Ваш семейный календарь"));
   const f = node("form", root);
   const name = input(f, t("Calendar name", "Название календаря"));
@@ -284,14 +289,12 @@ function create(me: Me) {
     ),
   );
   submit(f, t("Create calendar", "Создать календарь"), async () => {
-    const family = await request("/families", {
-      name: name.value.trim(),
-      people: members.value
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean),
-    });
-    enter(family.id);
+    const labels=members.value.split(",").map(x=>x.trim()).filter(Boolean);
+    if(!name.value.trim()||labels.length>20||labels.some(x=>x.length>40)||new Set(labels).size!==labels.length)throw Error(t("Check names","Проверьте имена"));
+    const family=pending??await request<{id:string}>("/families",{name:setupName,people:[]});
+    localStorage.family=family.id;
+    screen(t("Protect your calendar","Защитите календарь"));
+    await security.setup(root,{...family,name:name.value.trim(),people:labels},me,()=>enter(family.id),false);
   });
   if (me.families.length)
     button(root, t("Cancel", "Отмена"), () => location.assign("/"));
@@ -383,6 +386,7 @@ function settings(me: Me, f: Family, details: Details) {
               role.value = m.role;
               return;
             }
+            if(session&&role.value==="remove")await session.change("exclude",m.userId);
             await request(api + "/members", {
               userId: m.userId,
               role: role.value,
@@ -531,7 +535,8 @@ function settings(me: Me, f: Family, details: Details) {
     const add = node("form", family, "", "row");
     const name = input(add, t("Name", "Имя"));
     submit(add, t("Add", "Добавить"), async () => {
-      await request(api + "/people", { name: name.value.trim() });
+      if(session)await session.change("people",name.value.trim());
+      else await request(api + "/people", { name: name.value.trim() });
       location.reload();
     });
   }
@@ -677,12 +682,16 @@ function settings(me: Me, f: Family, details: Details) {
       });
     }
   }
+  security.manage(bottom,f,me,details,session);
   const tools = node("details", bottom);
   node("summary", tools, t("Data and API keys", "Данные и ключи API"));
   node("small", tools, "ID · " + f.id);
   if (owner) {
     const link = node("a", tools, t("Download data", "Скачать данные"));
-    link.href = "/api" + api + "/export";
+    if(session){
+      link.href="#";
+      link.onclick=e=>{e.preventDefault();security.exportData(session).catch(handle)};
+    }else link.href = "/api" + api + "/export";
     link.download = "hourzo.json";
     node(
       "small",
@@ -817,6 +826,11 @@ async function init() {
   }
   const api = "/families/" + f.id;
   const details = await request<Details>(api);
+  if(!details.active&&f.role==="owner"&&f.name===setupName)return create(me,f);
+  if(details.active){
+    session=await security.unlock(f,me,details);
+    if(!session)return;
+  }
   if (query.has("settings")) {
     window.onkeydown = (e) => {
       if (e.key === "Escape" && !e.isComposing) closeSettings();
@@ -827,6 +841,7 @@ async function init() {
   Object.assign(globalThis, {
     planimo: {
       api: "/api" + api + "/",
+      transport:session?.transport,
       people: details.people,
       prefs: me.prefs,
       viewer,

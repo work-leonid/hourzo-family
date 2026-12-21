@@ -1,15 +1,19 @@
+import { checkAsset, sharedOnly } from "./module-boundary.mjs";
 import { build } from "esbuild";
 import {
   readFileSync as read,
   writeFileSync as write,
   cpSync,
+  rmSync,
   mkdirSync,
 } from "node:fs";
 import { english } from "../packages/i18n/en.mjs";
 mkdirSync("dist", { recursive: true });
-cpSync("apps/web/public", "dist", { recursive: true });
-cpSync("apps/landing", "dist", { recursive: true });
-cpSync("client/styles/calendar.css", "dist/calendar.css");
+for (const file of ["_redirects", "_headers", "robots.txt"])
+  rmSync("dist/" + file, { force: true });
+cpSync("apps/web/public", "dist", { recursive: true, filter: checkAsset });
+cpSync("apps/landing", "dist", { recursive: true, filter: checkAsset });
+cpSync("client/styles/calendar.css", "dist/calendar.css", { filter: checkAsset });
 const html = read("client/index.html", "utf8")
   .split("<header>")[1]
   .split("<script")[0]
@@ -42,6 +46,7 @@ for (const lang of ["ru", "en"]) {
     charset: "utf8",
     format: "esm",
     plugins: [
+      sharedOnly,
       {
         name: "calendar-locale",
         setup(b) {
@@ -68,6 +73,7 @@ for (const lang of ["ru", "en"]) {
   });
 }
 await build({
+  plugins: [sharedOnly],
   entryPoints: ["apps/web/app.ts"],
   outfile: "dist/app.js",
   bundle: true,

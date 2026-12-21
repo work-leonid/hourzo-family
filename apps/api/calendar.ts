@@ -1,3 +1,4 @@
+import { PrivateStore } from "./private";
 import { vault, calendarCodec, protectExisting } from "./privacy.js";
 import { DurableObject } from "cloudflare:workers";
 import { repository } from "../../packages/database/calendar.js";
@@ -7,6 +8,7 @@ const json = Response.json;
 const conflict = new Error("Calendar changed");
 export class FamilyCalendar extends DurableObject<Env> {
   private calendar;
+  private locked: PrivateStore;
   private codec;
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -25,6 +27,7 @@ export class FamilyCalendar extends DurableObject<Env> {
     CREATE TABLE IF NOT EXISTS history_start(singleton INTEGER PRIMARY KEY,created TEXT);
     INSERT OR IGNORE INTO history_start VALUES(1,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
     `);
+    this.locked=new PrivateStore(sql);
     const box = vault(env.CALENDAR_KEY, "calendar/" + ctx.id.toString());
     this.codec = calendarCodec(box);
     ctx.storage.transactionSync(() => protectExisting(sql, box, this.codec));
@@ -102,6 +105,13 @@ export class FamilyCalendar extends DurableObject<Env> {
       this.notify("refresh");
       return json({});
     }
+    if(pathname==="/private"){
+      const {auth,body}=await req.json<{auth:Parameters<PrivateStore["handle"]>[0];body:Parameters<PrivateStore["handle"]>[1]}>();
+      const res=this.ctx.storage.transactionSync(()=>this.locked.handle(auth,body,db.revision.get().revision));
+      if(res.ok && body.packet && ["activate","save","guardian","remove","replace","people","approve"].includes(body.op)) this.notify(body.op==="save"?"changed":"refresh");
+      return res;
+    }
+    if(this.locked.active)return json({error:"Device required"},{status:423});
     if (pathname === "/export") {
       const rows = (table: string) =>
         this.ctx.storage.sql
@@ -151,6 +161,7 @@ export class FamilyCalendar extends DurableObject<Env> {
     )
       return json({ error: "Invalid plan" }, { status: 400 });
     try {
+      if(this.locked.active) return json({},{status:423});
       const revision = this.ctx.storage.transactionSync(() => {
         if (
           db.revision.get().revision !== patch.revision ||

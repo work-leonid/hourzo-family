@@ -45,6 +45,11 @@ try {
   await a.getByText("Create calendar", { exact: true }).waitFor();
   await a.locator("form input").nth(1).fill("Alex, Sam, Eva");
   await a.locator("form button").click();
+  const download=a.waitForEvent("download");
+  await a.getByText("Save recovery file",{exact:true}).click();
+  const saved=await (await download).path();
+  const backup={name:"recovery.json",mimeType:"application/json",buffer:readFileSync(saved)};
+  await a.locator("input[type=file]").setInputFiles(backup);
   await a.waitForSelector("#board .row");
   await a.locator(".brand h1").click();
   assert.equal(await a.locator("dialog[open]").count(), 0);
@@ -90,7 +95,8 @@ try {
   b = await page("Sam", true, link.slice(origin.length));
   assert.equal(new URL(b.url()).hash, "");
   await b.getByText("Присоединиться", { exact: true }).click();
-  await b.waitForSelector("#mobileDays button");
+  await b.waitForSelector(".pair-code");
+  const pair=await b.locator(".pair-code").textContent();
   await a.locator(".profile").click();
   await a
     .getByRole("dialog")
@@ -98,7 +104,13 @@ try {
     .first()
     .waitFor();
   await a.locator(".member").filter({ hasText: "Sam" }).waitFor();
-  await a.getByRole("button", { name: "Back to calendar" }).click();
+  await a.getByText("Security",{exact:true}).click();
+  await a.getByPlaceholder("Code on new device").fill(pair);
+  a.once("dialog",d=>d.accept());
+  await a.getByText("Connect",{exact:true}).click();
+  await a.locator(".settings").waitFor({state:"hidden"});
+  await b.getByText("Проверить доступ",{exact:true}).click();
+  await b.waitForSelector("#mobileDays button");
   assert.equal(a.url(), origin + "/?year=2027");
   await b.goto(origin + "/?year=2027&month=6");
   await b.locator("#mobileDays button").nth(8).click();
@@ -164,6 +176,14 @@ try {
   await b.goto(origin + "/?settings");
   await b.getByText("Sign out", { exact: true }).click();
   await b.waitForSelector("input[type=email]");
+  const extra=await browser.newContext({storageState:await a.context().storageState()});
+  const restored=await extra.newPage();
+  await restored.goto(origin+"/?year=2027");
+  await restored.locator(".pair-code").waitFor();
+  await restored.getByText("Use recovery file",{exact:true}).click();
+  await restored.locator("input[type=file]").setInputFiles(backup);
+  await restored.waitForSelector("#board .row");
+  await extra.close();
   assert.deepEqual(errors, []);
   console.log("Mobile invite, addition, edit and live sync OK");
 } catch (e) {

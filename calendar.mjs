@@ -9,7 +9,10 @@ import { randomUUID } from "node:crypto";
 const year = Number(process.env.YEAR || 2027);
 if (!Number.isInteger(year) || year < 2000 || year > 2099)
   throw Error("YEAR 2000–2099");
-const { PLANIMO_FAMILY, PLANIMO_KEY } = process.env;
+const { PLANIMO_FAMILY } = process.env;
+let { PLANIMO_KEY }=process.env;
+const fromMac = PLANIMO_FAMILY && !PLANIMO_KEY && process.platform==="darwin" && process.env.PLANIMO_DOMAIN==="hourzo.com" && (!process.env.PLANIMO_SUBDOMAIN||process.env.PLANIMO_SUBDOMAIN==="app");
+if(fromMac) PLANIMO_KEY=(await import("./packages/cli/keychain.mjs")).read(PLANIMO_FAMILY,"authorization");
 if (
   (PLANIMO_FAMILY || PLANIMO_KEY) &&
   (!PLANIMO_KEY || !/^[a-f0-9-]{36}$/.test(PLANIMO_FAMILY))
@@ -18,7 +21,7 @@ if (
 const url = PLANIMO_FAMILY
   ? endpoint(PLANIMO_FAMILY)+year
   : "http://127.0.0.1:" + (process.env.PORT || 4327) + "/api/" + year;
-function fetch(url, options = {}) {
+function remote(url, options = {}) {
   return globalThis.fetch(url, {
     ...options,
     redirect: "error",
@@ -27,6 +30,30 @@ function fetch(url, options = {}) {
       ...(PLANIMO_KEY ? { Authorization: "Bearer " + PLANIMO_KEY } : {}),
     },
   });
+}
+let fetch=remote;
+if(PLANIMO_FAMILY){
+  const base=endpoint(PLANIMO_FAMILY);
+  const status=await remote(base+"private",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({op:"status"})});
+  if(!status.ok)throw Error("Check Hourzo access and API key expiry");
+  const {active,uid}=await status.json();
+  if(active){
+    const {loadDevice}=await import("./packages/private/device.js");
+    const {privateSession}=await import("./packages/private/session.js");
+    const {read}=await import("./packages/cli/keychain.mjs");
+    if(process.env.PLANIMO_DOMAIN!=="hourzo.com"||new URL(base).hostname!=="app.hourzo.com")throw Error("Unknown private host");
+    const raw=read(PLANIMO_FAMILY,"codex");
+    if(!raw)throw Error("Connect this Mac from Hourzo security settings");
+    const device=await loadDevice(raw,PLANIMO_FAMILY,uid,"codex");
+    const client=privateSession(base,device,"Codex",remote);
+    if(process.argv[2]==="connect"){
+      await client.call({op:"request",request:device.info});
+      const {pairingCode}=await import("./packages/private/device.js");
+      console.log(await pairingCode(PLANIMO_FAMILY,device.info));
+      process.exit(0);
+    }
+    fetch=client.transport;
+  }else if(fromMac)throw Error("End-to-end encryption is not active");
 }
 const response = await fetch(url);
 if (!response.ok) throw Error("Calendar unavailable");

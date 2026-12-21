@@ -1,3 +1,4 @@
+import {proof} from "./private";
 import { vault } from "./privacy.js";
 import { directory, type NameRow } from "./names";
 import { familyFiles } from "./files";
@@ -117,11 +118,12 @@ async function route(req: Request, env: Env) {
     }
     return auth.handler(req);
   }
+  const maxBytes=path.endsWith("/private")?12_000_000:1_000_000;
   if (
     method !== "GET" &&
     !path.endsWith("/files") &&
     (!req.headers.get("content-type")?.startsWith("application/json") ||
-      Number(req.headers.get("content-length")) > 1e6)
+      Number(req.headers.get("content-length")) > maxBytes)
   )
     return reject(400);
   const sql = (s: string, ...args: unknown[]) =>
@@ -133,7 +135,7 @@ async function route(req: Request, env: Env) {
   if (bearer) {
     if (
       !match ||
-      !/^\/20\d\d(\/history)?$/.test(action) ||
+      (action!=="/private" && !/^\/20\d\d(\/history)?$/.test(action)) ||
       !bearer.startsWith("Bearer ")
     )
       return reject();
@@ -157,7 +159,7 @@ async function route(req: Request, env: Env) {
     get = method === "GET";
   const data = async () => {
     const body = await req.text();
-    if (body.length > 1e6) throw new SyntaxError();
+    if (body.length > maxBytes) throw new SyntaxError();
     return JSON.parse(body) ?? {};
   };
   if (path === "/api/me" && get) {
@@ -270,6 +272,12 @@ async function route(req: Request, env: Env) {
     return result ? json({ id: result }) : reject(410);
   }
   if (path === "/api/account" && method === "DELETE") {
+    for(const row of (await sql("SELECT familyId FROM membership WHERE userId=?",uid).all<{familyId:string}>()).results){
+      const store=env.CALENDARS.getByName(row.familyId);
+      const probe=(op:string)=>store.fetch("https://calendar.internal/private",{method:"POST",body:JSON.stringify({auth:{uid},body:{op,target:uid}})});
+      const status=await probe("status");
+      if(!status.ok||((await status.json<{active:boolean}>()).active&&!(await probe("detached")).ok))return reject(409);
+    }
     const disconnect = await connections(env, uid);
     const result = await sql(
       "DELETE FROM user WHERE id=? AND NOT EXISTS(SELECT 1 FROM membership WHERE userId=? AND role='owner')",
@@ -294,8 +302,37 @@ async function route(req: Request, env: Env) {
   const call = (op: string, init?: RequestInit) =>
     calendar.fetch("https://calendar.internal" + op, init);
   const { people, insertPerson, familyName } = directory(env, id);
+  async function locked(body:Record<string,unknown>){
+    const members=body.op==="approve"||body.op==="requests"||body.op==="guardian"?
+       (await sql("SELECT userId FROM membership WHERE familyId=?",id).all<{userId:string}>()).results.map(r=>r.userId):[];
+    const auth={uid,role:member!.role,cli:!!bearer,write,members,device:req.headers.get("X-Hourzo-Device")||"",proof:proof(req.headers.get("X-Hourzo-Proof")||"")};
+    return call("/private",{method:"POST",body:JSON.stringify({auth,body})});
+  }
+  async function privateMode(){
+    const status=await locked({op:"status"});
+    if(!status.ok)throw Error("Calendar status unavailable");
+    return (await status.json<{active:boolean}>()).active;
+  }
+  async function clearLabels(){
+    await env.DB.batch([
+      sql("UPDATE family SET name='Hourzo',sealed=NULL WHERE id=?",id),
+      sql("DELETE FROM person WHERE familyId=?",id)
+    ]);
+  }
+  if(action==="/private"&&post){
+    const body=await data();
+    const response=await locked(body);
+    if(response.ok&&body.op==="activate")await clearLabels();
+    return response;
+  }
+  if(action==="/mac"&&post&&!bearer&&write){
+    const {digest:tag}=await data();
+    if(typeof tag!=="string"||!/^[a-f0-9]{64}$/.test(tag))return reject(400);
+    await sql("INSERT OR IGNORE INTO api_key VALUES(?,?,?,?,?)",tag,id,uid,"write",Date.now()+90*86400000).run();
+    return json({});
+  }
   if (action.startsWith("/files"))
-    return env.FILES
+    return env.FILES && !(await privateMode())
       ? familyFiles(req, env.FILES, id, action, write)
       : reject(404);
   if (!action && get) {
@@ -305,7 +342,12 @@ async function route(req: Request, env: Env) {
         id,
       ).all()
     ).results;
-    return json({ members, people: await people(), files: !!env.FILES });
+    const active=await privateMode();
+    const labels=await people();
+    if(active&&labels.length)await clearLabels();
+    return json({
+      members, people: active ? [] : labels, files: !active && !!env.FILES, active,
+    });
   }
   if (!action && owner && method === "DELETE") {
     await sql("DELETE FROM family WHERE id=?", id).run();
@@ -317,7 +359,9 @@ async function route(req: Request, env: Env) {
     return json({});
   }
   if (action === "/export" && owner && get) {
-    const exported = await (await call(action)).json<Record<string, unknown>>();
+    const response=await call(action);
+    if(!response.ok)return response;
+    const exported=await response.json<Record<string,unknown>>();
     return json({
       ...exported,
       people: await people(),
@@ -344,6 +388,7 @@ async function route(req: Request, env: Env) {
       },
     });
   if (action === "/people" && admin && post) {
+    if(await privateMode())return reject(423);
     const { name } = await data();
     if (!label(name) || (await people()).length >= 20) return reject(400);
     const result = await insertPerson(name).run();
@@ -404,6 +449,7 @@ async function route(req: Request, env: Env) {
       (!owner && role === "admin")
     )
       return reject();
+    if(role==="remove"&&await privateMode()&&!(await locked({op:"detached",target:userId})).ok)return reject(409);
     const where =
       " WHERE familyId=? AND userId=? AND role!='owner' AND (role!='admin' OR ?=1)";
     const result = await (

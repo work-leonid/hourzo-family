@@ -282,7 +282,7 @@ async function history() {
     more.hidden = true;
     await pending;
     try {
-      const res = await fetch(
+      const res = await (globalThis.planimo?.transport ?? fetch)(
         (globalThis.planimo?.api ?? "/api/") +
           year +
           "/history" +

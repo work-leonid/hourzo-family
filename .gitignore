@@ -13,3 +13,8 @@ test-results/
 dist/
 worker-configuration.d.ts
 .wrangler-planimo.json
+
+# Recovery keys and readable calendar exports
+Hourzo-recovery-*.json
+hourzo.json
+recovery.json

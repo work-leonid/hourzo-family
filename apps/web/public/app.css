@@ -508,3 +508,9 @@ header .brand .profile:hover {
     padding: 12px;
   }
 }
+.pair-code {display:block; margin:20px 0;text-align:center;letter-spacing:.06em;font:600 23px ui-monospace,monospace;}
+.settings .security code {display:block;overflow-wrap:anywhere;user-select:all;background:#f2f5f1;padding:10px;margin:8px 0;}
+.settings-bottom .security .row button {width:auto;flex:none;}
+.security .row {margin:6px 0}
+.security .row input {min-width:0;flex:1}
+.card input[type=file]{padding:8px;height:auto}

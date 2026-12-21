@@ -16,7 +16,7 @@
     "check": "wrangler types && tsc --noEmit && tsc -p apps/web",
     "cloud:preview": "npm run build && node scripts/planimo.mjs preview",
     "cloud:deploy": "npm run build && npm run check && node scripts/planimo.mjs deploy",
-    "test:cloud": "npm run build && node scripts/test-cloud.mjs cloud invitations cloud-browser",
+    "test:cloud": "npm run build && node scripts/test-cloud.mjs cloud invitations end-to-end cloud-browser",
     "test:migration": "npm run build && node scripts/test-cloud.mjs cloud-migration"
   },
   "devDependencies": {
@@ -29,6 +29,7 @@
     "ws": "^8.23.4"
   },
   "dependencies": {
-    "better-auth": "^1.7.31"
+    "better-auth": "^1.7.31",
+    "jose": "6.3.1"
   }
 }

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
+import { prepareAssets } from "./static-assets.mjs";
 import { checkCloudCosts } from "./free-plan.mjs";
 const mode = process.argv[2];
 function run(...args) {
@@ -58,6 +59,7 @@ if (mode === "local") {
         custom_domain: true,
       }),
     );
+  if (mode !== "stage" && process.env.PLANIMO_STATIC === "1") prepareAssets(config);
   const file = ".wrangler-planimo.json";
   if (mode === "stage")
     assert.ok(

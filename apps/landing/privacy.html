@@ -44,12 +44,13 @@
     </p>
     <h2>Storage and control</h2>
     <p>
-      Hourzo encrypts event details, history content, calendar names,
-      participant labels and preferences on the server. Existing records are
-      upgraded when accessed. The service can decrypt these records for
-      authorized requests. Account information, membership, record identifiers,
-      calendar years and change timestamps remain available to the service.
-      Downloaded calendar exports contain readable data.
+      When end-to-end encryption is enabled, approved devices encrypt plans,
+      history, calendar names and participant labels before syncing. The server
+      stores the encrypted calendar and cannot recover a lost device key.
+      Before activation, the server can read calendar content to process
+      authorized requests. Account information, membership, roles, device
+      registrations, preferences and sync metadata remain available to the
+      service. Downloads can contain readable plans or recovery keys.
     </p>
     <p>
       Cloudflare hosts Hourzo and processes account information, calendar data

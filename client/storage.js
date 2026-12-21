@@ -1,3 +1,4 @@
+const transport=globalThis.planimo?.transport ?? fetch;
 import { changes } from "../shared/events.js";
 import {
   D,
@@ -58,7 +59,7 @@ function enqueue(snapshot) {
       if (failed) return;
       const patch = changes(saved, snapshot);
       if (!patch.upsert.length && !patch.remove.length) return;
-      const res = await fetch(api, {
+      const res = await transport(api, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ format: 3, revision, ...patch }),
@@ -84,7 +85,7 @@ function recover(message) {
   retry.onclick = async () => {
     retry.disabled = true;
     try {
-      const res = await fetch(api);
+      const res = await transport(api);
       if (!res.ok) throw Error();
       const remote = await res.json();
       const local = changes(saved, state.plans);
@@ -174,7 +175,7 @@ async function init(familyButtons) {
   }
   $("header").inert = true;
   try {
-    const res = await fetch(api);
+    const res = await transport(api);
     if (!res.ok) throw Error();
     const data = await res.json();
     revision = data.revision;
@@ -230,7 +231,7 @@ function startApp(views) {
     async function sync() {
       if (!ready()) return;
       try {
-        const res = await fetch(api, {
+        const res = await transport(api, {
           headers: { "If-None-Match": '"' + revision + '"' },
         });
         if (globalThis.planimo && [401, 403].includes(res.status))

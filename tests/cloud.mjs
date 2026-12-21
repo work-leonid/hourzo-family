@@ -54,6 +54,10 @@ export async function account(name) {
       headers: { cookie, origin, "Content-Type": "application/pdf" },
       body: method === "POST" ? "%PDF-test" : undefined,
     });
+  request.transport=(url,options)=>{
+    assert.ok(url.startsWith(origin+"/api/"));
+    return fetch(url,{...options,headers:{...options.headers,cookie,origin}});
+  };
   request.email = email;
   request.id = (await request("/me")).id;
   request.socket = async (path) => {
