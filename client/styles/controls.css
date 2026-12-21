@@ -11,3 +11,19 @@ body {
   --control-arrow:linear-gradient(45deg,transparent 49%,currentColor 50% 68%,transparent 69%),
                   linear-gradient(-45deg,transparent 49%,currentColor 50% 68%,transparent 69%);
 }
+
+.familyAvatar {
+  display:inline-grid;
+  place-items:center;
+  flex:none;
+  width:30px;
+  height:30px;
+  border-radius:50%;
+  background:light-dark(oklch(92% .039 var(--avatar-hue)),oklch(31% .042 var(--avatar-hue)));
+  color:light-dark(oklch(40% .095 var(--avatar-hue)),oklch(89% .07 var(--avatar-hue)));
+  font-size:12px;
+  line-height:1;
+  font-weight:600;
+  user-select:none;
+  -webkit-user-select:none;
+}

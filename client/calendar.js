@@ -71,6 +71,9 @@ document.querySelectorAll("nav button:not(#wishes)").forEach(
       $("#scroll").scrollLeft = 0;
     }),
 );
+const seasonOf = month => ["winter", "spring", "summer", "autumn"][Math.floor(((month + 1) % 12) / 3)];
+const seasonIcons = { winter: "❄️", spring: "🌱", summer: "☀️", autumn: "🍂" };
+
 function render() {
   endPreview();
   closeAgenda();
@@ -147,23 +150,27 @@ function render() {
       b = D(end) - 1,
       n = !state.view && !wide ? 31 : b - a + 1;
     const root = el(board, "row" + (axis ? " axis" : ""));
+    if (!axis) root.dataset.season = seasonOf(m);
     if (axis || wide) el(root, "");
     else {
       const heading = action(root, label, () => jump(m, end - m));
       heading.className = "label";
       if (state.view) {
-        const symbol = el(
-          heading,
-          "season-icon",
-          { 0: "❄️", 2: "🌱", 5: "☀️", 8: "🍂", 11: "❄️" }[m],
-          "span",
-        );
+        const symbol = el(heading, "season-icon", seasonIcons[root.dataset.season], "span");
         symbol.setAttribute("aria-hidden", "true");
         heading.prepend(symbol);
       }
     }
     const track = el(root, "track");
-    if (wide) root.style.gridTemplateColumns = "0 1fr";
+    if (wide) {
+      root.style.gridTemplateColumns = "0 1fr";
+      // A shifted range can cross a season boundary within the same track.
+      for (let j = m + 1; j < end; j++) {
+        if (seasonOf(j) === root.dataset.season) continue;
+        const band = place(el(track, "seasonBand"), D(j) - a, n, D(j + 1) - D(j));
+        band.dataset.season = seasonOf(j);
+      }
+    }
     if (!axis) state.rows.push({ a, b, n, track, root, wide });
     for (let i = 0; i < n; i++) {
       let d = a + i,
@@ -198,6 +205,7 @@ function render() {
       }
       if (!axis && d <= b) {
         cell.dataset.day = d;
+        if (wide) cell.dataset.season = seasonOf(day.getMonth());
         if (
           year === now.getFullYear() &&
           d === D(now.getMonth(), now.getDate())
@@ -206,13 +214,16 @@ function render() {
       }
     }
     if ((state.view || wide) && !(wide && state.count === 1))
-      for (let j = m; j < end; j++)
-        place(
+      for (let j = m; j < end; j++) {
+        const title = place(
           action(track, months[j], () => jump(j)),
           D(j) - a,
           n,
           D(j + 1) - D(j),
-        ).className = "month";
+        );
+        title.className = "month";
+        title.dataset.season = seasonOf(j);
+      }
   }
   if (!state.view && !wide) {
     row(0, 1, "", true);
@@ -620,6 +631,7 @@ function renderMobile(free) {
   grid.replaceChildren();
   if (!mobile.matches || state.printing || !state.focus || state.count !== 1)
     return;
+  grid.dataset.season = seasonOf(state.start);
   const first = D(state.start),
     end = D(state.start + 1);
   const sunday = globalThis.planimo?.prefs.firstDay === 0;

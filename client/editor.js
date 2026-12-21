@@ -1,3 +1,4 @@
+import { createEditorSelects } from "./editor-select.js";
 import { parsePlan } from "../shared/assistant.js";
 import { validRange, validFlex } from "../shared/dates.js";
 import {
@@ -53,14 +54,17 @@ let pickMonth,
   waitingEnd = false;
 function fitEditor() {
   if (form.hidden) return;
+  form.style.left = clamp(form.offsetLeft, 5, innerWidth - form.offsetWidth - 5) + "px";
   form.style.top =
     clamp(form.offsetTop, 5, innerHeight - form.offsetHeight - 6) + "px";
 }
 // Keep the footer reachable as nested details and picker results change height.
 new ResizeObserver(fitEditor).observe(form);
+window.addEventListener("resize", fitEditor);
 function closePickers() {
-  cal.hidden = clock.hidden = $("#choicePanel").hidden = true;
-  for (const id of ["category","repeat"]) $("#"+id+"Button").setAttribute("aria-expanded","false");
+  cal.hidden = clock.hidden = true;
+  updateClearTime();
+  selects.close();
   $("#dateButton").setAttribute("aria-expanded", false);
   waitingEnd = false;
 }
@@ -89,6 +93,8 @@ function configureFlex() {
             : n + " дн.";
       duration.add(new Option(label, n, false, n === count));
     }
+    syncMonth();
+    syncLength();
     const d = indexOfDate(from.value);
     const first = clamp(month(d) === m ? d : D(m), D(m), D(m + 1) - count);
     from.value = iso(first);
@@ -311,23 +317,22 @@ $("#next").onclick = () => {
 };
 const zoneSelect = $("#eventZone");
 const en = document.documentElement.lang === "en";
-$("#cityLabel").textContent = en ? "Event time in" : "Время события";
+zoneSelect.setAttribute("aria-label", en ? "Time zone" : "Часовой пояс");
 function updateClock() {
   timeInput.setCustomValidity("");
+  syncCity();
   const value = timeInput.value;
-  $("#clearTime").hidden = !value;
+  updateClearTime();
   const valid = /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
-  $("#eventCity").hidden = !valid;
+  $("#localTime").hidden = true;
   if (!valid || !from.value) return;
   const source = zoneSelect.value;
   const target = viewingCity();
   const day = edit?.occurrence ?? from.value;
-  $("#localTime").hidden = !!source && source === target && !!convertTime(day,value,source,target);
-  $("#localTime").textContent = !source
-    ? en
-      ? "Same clock time everywhere"
-      : "Одинаковое время в любом городе"
-    : eventClock(day, value, source, target, "ru");
+  if (source && (source !== target || !convertTime(day, value, source, target))) {
+    $("#localTime").textContent = eventClock(day, value, source, target, "ru");
+    $("#localTime").hidden = false;
+  }
   fitEditor();
 }
 zoneSelect.onchange = updateClock;
@@ -360,7 +365,7 @@ function showTimes() {
 }
 function renderTimes() {
   const raw = timeInput.value.trim();
-  $("#clearTime").hidden = !raw;
+  updateClearTime();
   const list = $("#quickTimes");
   list.replaceChildren();
   const value = normalizedTime(raw);
@@ -388,6 +393,15 @@ function setTime(value) {
   timeInput.blur();
   closePickers();
 }
+function updateClearTime() {
+  const button = $("#clearTime");
+  const hasTime = !!timeInput.value;
+  button.hidden = clock.hidden && !hasTime;
+  button.title = hasTime
+    ? (en ? "Clear time" : "Убрать время")
+    : (en ? "Close time picker" : "Закрыть выбор времени");
+  button.setAttribute("aria-label", button.title);
+}
 $("#clearTime").onclick = () => setTime("");
 $(".timeBox").onclick = e => {
   if (!e.target.closest("button") && e.target!==timeInput) timeInput.focus();
@@ -400,7 +414,7 @@ timeInput.onfocus = () => {
 timeInput.onclick = () => {
   if (clock.hidden) showTimes();
 };
-timeInput.oninput = () => { timeInput.setCustomValidity(""); showTimes(); };
+timeInput.oninput = () => { updateClock(); showTimes(); };
 timeInput.onblur = () => normalizeTime();
 timeInput.onkeydown = (e) => {
   if (e.key === "Enter") {
@@ -718,7 +732,10 @@ function setupDetails(p, d, existing) {
   }
   $("#note").value = p.note || "";
   $("#url").value = p.url || "";
-  $("#notes").open = !!(p.note || p.url || p.proposedBy || p.comments?.length);
+  const notes = $("#notes");
+  notes.open = !!(p.note || p.url || p.proposedBy || p.comments?.length);
+  notes.ontoggle = updateNotePreview;
+  updateNotePreview();
   $("#time").value = p.time || "";
   if (!zoneSelect.options.length) {
     zoneSelect.add(new Option(en ? "No city" : "Без привязки", ""));
@@ -779,7 +796,8 @@ function yearlyControls() {
     : annual.checked
       ? "annual"
       : "none";
-  updateChoices();
+  syncCategory();
+  syncRepeat();
   $("#birth").hidden = $("#birth").disabled =
     $("#category").value !== "6" || !$("#annual").checked || weekly.checked;
   $("#birthRow").hidden = $("#birth").hidden;
@@ -833,61 +851,34 @@ function readDetails(p) {
   return true;
 }
 
-export { openEdit, cal, clock, closePickers };
+export { openEdit, cal, clock, closePickers, selects };
 
-// The native selects remain the source of truth for birthday and series rules.
-function updateChoices() {
-  for (const id of ["category","repeat"]) {
-    const label = $("#"+id).selectedOptions[0]?.textContent || "";
-    const button = $("#"+id+"Button");
-    button.textContent = label;
-    button.setAttribute("aria-label", $("#"+id).getAttribute("aria-label")+" · "+label);
-  }
+const noteSummary = $("#notes > summary");
+const noteLabel = noteSummary.textContent;
+function updateNotePreview() {
+  const preview = document.createElement("span");
+  preview.textContent = $("#notes").open ? noteLabel : ($("#note").value.trim() || $("#url").value.trim() || noteLabel);
+  noteSummary.replaceChildren(preview);
 }
-function listChoices(id) {
-  const select = $("#"+id);
-  const list = $("#choiceList");
-  const query = $("#categorySearch").value.trim().toLowerCase();
-  list.replaceChildren();
-  for (const option of select.options) {
-    if (!option.text.toLowerCase().includes(query)) continue;
-    const button = action(list,option.text,()=>{
-      select.value = option.value;
-      closePickers();
-      select.dispatchEvent(new Event("change",{bubbles:true}));
-      $("#"+id+"Button").focus({preventScroll:true});
-      fitEditor();
-    });
-    button.type = "button";
-    button.setAttribute("aria-pressed",String(option.selected));
-  }
-  if (!list.childElementCount) list.textContent = en ? "No matches" : "Нет совпадений";
-  fitEditor();
-}
-const searchCategory = $("#categorySearch");
-searchCategory.placeholder = en ? "Find category" : "Найти категорию";
-searchCategory.setAttribute("aria-label",searchCategory.placeholder);
-searchCategory.oninput = ()=>listChoices("category");
-searchCategory.onkeydown = e=>{
-  if(e.key==="Enter" && !e.isComposing){
-    e.preventDefault();
-    $("#choiceList button")?.click();
-  }
-};
-for (const id of ["category","repeat"]) {
-  const button = $("#"+id+"Button");
-  button.onclick = () => {
-    const open = button.getAttribute("aria-expanded")==="true";
-    closePickers();
-    if(open)return;
-    button.setAttribute("aria-expanded","true");
-    searchCategory.value = "";
-    searchCategory.hidden = id!=="category";
-    $("#choicePanel").hidden = false;
-    listChoices(id);
-    if(!mobile.matches && id==="category") searchCategory.focus({preventScroll:true});
-  };
-}
+
+const selects = createEditorSelects(form, $("#choicePanel"), {
+  empty: en ? "No matches" : "Нет совпадений",
+  mobile,
+});
+const syncMonth = selects.attach(flexMonth);
+const syncLength = selects.attach(duration);
+const syncCategory = selects.attach($("#category"), {
+  placeholder: en ? "Find category" : "Найти категорию",
+  fullRow: "0",
+  // Indexed by persisted category ID, independent of menu order.
+  icons: ["🏖️", "📚", "🤝", "✈️", "📌", "⚽", "🎂", "🩺", "🏡", "👋", "🎭", "💼", "📄"],
+});
+const syncRepeat = selects.attach($("#repeat"));
+const syncCity = selects.attach(zoneSelect, {
+  id: "eventCity",
+  compact: true,
+  placeholder: en ? "Find city" : "Найти город",
+});
 
 // Interpret only on device. A suggestion never writes the event by itself.
 const phrase = $("#phrase");

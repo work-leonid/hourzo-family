@@ -21,7 +21,7 @@ import {
   filterButton,
   toggleFilters,
 } from "./filters.js";
-import { cal, clock, closePickers } from "./editor.js";
+import { cal, clock, closePickers, selects } from "./editor.js";
 import { endPreview } from "./drag.js";
 import { render, paint, refreshPlans, jump } from "./calendar.js";
 document.title = (globalThis.planimo ? "Hourzo · " : "Наш год · ") + year;
@@ -84,7 +84,12 @@ window.onkeydown = (e) => {
     return;
   }
   if (e.key === "Escape") {
-    if (!form.hidden && (!cal.hidden || !clock.hidden || !$("#choicePanel").hidden)) {
+    if (!form.hidden && !$("#choicePanel").hidden) {
+      e.preventDefault();
+      selects.close(true);
+      return;
+    }
+    if (!form.hidden && (!cal.hidden || !clock.hidden)) {
       closePickers();
       input.focus();
       return;

@@ -230,5 +230,15 @@ export function wishStore(
       throw Error("Unsupported planner");
     await write(await wrap(doc, packet, { ...mine, planner: next }));
   }
-  return { load, change, respond, syncDevices, recover, replaceRecovery, savePlanner };
+  async function addFamilyEvent(year, plan) {
+    if (viewer) throw Error("Read only");
+    const doc = await session.load();
+    const next = modify(doc, year, {
+      format: 3, revision: doc.revision, remove: [],
+      upsert: [{ ...plan, id: crypto.randomUUID() }],
+    }, actor);
+    await session.store("save", next);
+    return next;
+  }
+  return { load, change, respond, syncDevices, recover, replaceRecovery, savePlanner, addFamilyEvent };
 }

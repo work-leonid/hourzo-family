@@ -101,6 +101,15 @@ try {
   await a.getByRole("dialog").waitFor();
   const x = await a.locator(".settings .close").boundingBox();
   assert.equal(x.width, x.height);
+  const avatarStyles = selector => a.locator(selector+" .familyAvatar").evaluateAll(nodes =>
+    nodes.map(n => {
+      const style = getComputedStyle(n);
+      return [n.textContent, style.backgroundColor, style.color, style.width, style.height];
+    }));
+  const calendarAvatars = await avatarStyles("#people");
+  assert.equal(calendarAvatars.length, 3);
+  assert.deepEqual(await avatarStyles(".settings .participants"), calendarAvatars);
+  assert.deepEqual((await avatarStyles(".settings .member"))[0], calendarAvatars[0]);
   await a.screenshot({ path: "test-results/settings.png" });
   await a.keyboard.press("Escape");
   await a.getByRole("dialog").waitFor({ state: "hidden" });

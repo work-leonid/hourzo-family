@@ -43,6 +43,9 @@ function previewDate(d, e) {
     if (calendarDays.has(d)) {
       showAgenda(d, { clientX, clientY }, false, anchor);
     } else {
+      const season = cell.closest("[data-season]")?.dataset.season;
+      if (season) tip.dataset.season = season;
+      else delete tip.dataset.season;
       tip.textContent = dayLabel(d) + " · ＋ Добавить";
       tip.hidden = false;
       positionPreview(tip, anchor);

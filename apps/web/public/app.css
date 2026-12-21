@@ -152,26 +152,8 @@ header .brand .profile {
   flex: none;
 }
 
-header #people,
-#owners {
-  overflow: auto;
-  max-width: 32vw;
-  scrollbar-width: none;
-}
-header #people button,
-#owners button {
-  flex: none;
-}
-#owners {
-  max-width: 196px;
-}
 .viewer :is(#del, #undo, #duplicate, #choose, #discard, .add, .plus) {
   display: none !important;
-}
-@media (max-width: 850px) {
-  header #people {
-    max-width: 62vw;
-  }
 }
 @media print {
   .profile {
@@ -323,18 +305,6 @@ html[lang="en"] #mobileDays .available strong:after {
 .settings .member select {
   margin: 0;
 }
-.settings .initial {
-  display: inline-grid;
-  place-items: center;
-  width: 29px;
-  height: 29px;
-  border-radius: 50%;
-  font-size: 13px;
-  font-weight: 600;
-  background: light-dark(oklch(0.935 0.016 167), oklch(0.27 0.013 167));
-  color: light-dark(oklch(0.42 0.064 165), oklch(0.896 0.053 165));
-  flex: none;
-}
 .settings .participants {
   flex-wrap: wrap;
   margin: 12px 0;
@@ -343,22 +313,6 @@ html[lang="en"] #mobileDays .available strong:after {
 .settings .participants > span {
   gap: 6px;
   font-size: 13px;
-}
-.settings .participants > span:nth-child(4n + 1) b {
-  background: light-dark(oklch(0.936 0.019 253), oklch(0.268 0.016 253));
-  color: light-dark(oklch(0.452 0.082 256), oklch(0.873 0.069 256));
-}
-.settings .participants > span:nth-child(4n + 2) b {
-  background: light-dark(oklch(0.94 0.033 78), oklch(0.263 0.028 78));
-  color: light-dark(oklch(0.501 0.098 61), oklch(0.839 0.082 61));
-}
-.settings .participants > span:nth-child(4n + 3) b {
-  background: light-dark(oklch(0.927 0.032 312), oklch(0.28 0.027 312));
-  color: light-dark(oklch(0.48 0.109 314), oklch(0.854 0.091 314));
-}
-.settings .participants > span:nth-child(4n + 4) b {
-  background: light-dark(oklch(0.925 0.028 355), oklch(0.281 0.024 355));
-  color: light-dark(oklch(0.492 0.128 3), oklch(0.846 0.107 3));
 }
 .settings button.quiet {
   padding: 0;

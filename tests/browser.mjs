@@ -120,7 +120,8 @@ try {
   const proposed = await draft.boundingBox();
   const editor = await page.locator("form").boundingBox();
   assert.ok(proposed.y+proposed.height <= 901 && (editor.x >= proposed.x+proposed.width || editor.y+editor.height <= proposed.y));
-  await page.selectOption("#flexLength","14");
+  await page.click("#flexLengthButton");
+  await page.locator("#choiceList button").filter({hasText:/^2 недели$/i}).click();
   assert.ok((await draft.boundingBox()).width > proposed.width*1.9);
   await page.keyboard.press("Escape");
   await draft.waitFor({state:"detached"});
@@ -184,7 +185,16 @@ try {
   await page.fill("#time", "0930");
   assert.deepEqual(await page.locator("#quickTimes button").allTextContents(),["09:00","09:15","09:30","09:45","10:00"]);
   await page.keyboard.press("Enter");
-  await page.selectOption("#eventZone", "Asia/Dubai");
+  assert.equal(await page.isVisible("#eventCity"),false);
+  await page.click("#time");
+  assert.ok(await page.isVisible("#eventCity"));
+  await page.click("#eventCity");
+  await page.fill("#categorySearch", "Дубай");
+  await page.click("#choiceList button");
+  assert.equal(await page.inputValue("#eventZone"), "Asia/Dubai");
+  assert.match(await page.textContent("#eventCity span"), /Дубай/);
+  await page.click(".planTitle input");
+  assert.equal(await page.isVisible("#eventCity"),false);
   assert.match(await page.textContent("#localTime"), /09:30 Дубай/);
   const star=page.locator("#favorite");
   assert.equal(await star.getAttribute("aria-pressed"),"false");
@@ -195,7 +205,18 @@ try {
   await star.click();
   assert.equal(await star.getAttribute("aria-pressed"),"false");
   await star.click();
+  const avatars = root => page.locator(root+" .familyAvatar").evaluateAll(nodes => nodes.map(node => {
+    const style = getComputedStyle(node);
+    return [node.textContent,style.backgroundColor,style.color,style.width,style.height];
+  }));
+  const headerAvatars = await avatars("#people");
+  assert.equal(headerAvatars.length,4);
+  assert.equal(new Set(headerAvatars.map(row => row[1])).size,4);
+  assert.deepEqual(await avatars("#owners"),headerAvatars);
   await page.click("#owners button:nth-child(2)");
+  assert.deepEqual(await avatars("#owners"),headerAvatars);
+  assert.equal(await page.locator("#owners button:nth-child(2)").getAttribute("aria-pressed"),"true");
+  await page.locator("#owners").screenshot({path:"test-results/avatars.png"});
   await wait(() => page.click("form button[type=submit]"));
   assert.equal(db.read(2027).plans[0].important, true);
   assert.equal(db.read(2027).plans[0].timeZone, "Asia/Dubai");
@@ -213,7 +234,42 @@ try {
   await page.getByText("Сезоны", { exact: true }).click();
   assert.equal(await page.locator(".row").count(), 5);
   assert.equal(await page.locator(".label .season-icon").count(), 5);
+  const backgrounds = await page.locator(".row[data-season]").evaluateAll(rows =>
+    rows.map(row => getComputedStyle(row).backgroundColor));
+  assert.equal(new Set(backgrounds).size, 4);
+  assert.equal(backgrounds[0], backgrounds[4]);
+  await page.locator("#board").screenshot({path:"test-results/seasons.png"});
+  const hoverColors = new Set();
+  for (const season of ["winter", "spring", "summer", "autumn"]) {
+    const cell = page.locator(`.row[data-season="${season}"] .day:not(.off)`).first();
+    const heading = page.locator(`.row[data-season="${season}"] .month`).nth(season === "autumn" ? 1 : 0);
+    await heading.hover();
+    const tint = await heading.evaluate(el => getComputedStyle(el).backgroundColor);
+    await cell.hover({position:{x:4,y:12}});
+    assert.equal(await cell.evaluate(day => getComputedStyle(day).backgroundColor), tint);
+    hoverColors.add(tint);
+  }
+  assert.equal(hoverColors.size, 4);
+  await page.waitForSelector('#tip[data-season="autumn"]:visible');
+  await page.screenshot({path:"test-results/season-hover.png"});
   await page.getByText("Плакат", { exact: true }).click();
+  const poster = page.locator(".row[data-season]");
+  assert.equal(await poster.count(), 12);
+  assert.deepEqual(await poster.evaluateAll(rows => rows.map(row=>getComputedStyle(row).backgroundColor)),
+    [0,0,1,1,1,2,2,2,3,3,3,0].map(i => backgrounds[i]));
+  await page.locator("#board").screenshot({path:"test-results/poster-colors.png"});
+  await page.locator(".label").nth(2).click();
+  assert.equal(await poster.getAttribute("data-season"), "spring");
+  await page.locator("#scope button").last().click();
+  await page.getByText("Сезоны", {exact:true}).click();
+  await page.locator(".label").first().click();
+  await page.locator("#scope button").nth(1).click();
+  assert.deepEqual(await page.locator(".month").evaluateAll(nodes=>nodes.map(el=>el.dataset.season)),["winter","spring"]);
+  assert.equal(await page.locator(".seasonBand").evaluate(el=>getComputedStyle(el).backgroundColor),backgrounds[1]);
+  await page.locator("#scope button").nth(1).click();
+  await page.locator("#board").screenshot({path:"test-results/march-april.png"});
+  await page.locator("#scope button").last().click();
+  await page.getByText("Плакат", {exact:true}).click();
   await page.click("#overview");
   await page.click("#filter");
   await page.getByText("Только важные").click();
@@ -243,11 +299,36 @@ try {
   await page.click("#phrase button");
   assert.equal(await page.inputValue("#repeat"),"none");
   await title.fill("Событие");
+  const editorBox = () => page.locator("form").boundingBox();
+  const fields = page.locator(".when .editorField, .choices .editorField");
+  await page.mouse.move(0, 0);
+  const styles = await fields.evaluateAll(nodes => nodes.map(node => {
+    const css = getComputedStyle(node);
+    return [css.height, css.borderRadius, css.backgroundColor, css.fontSize, css.paddingInline];
+  }));
+  assert.equal(styles.length, 4);
+  for (const style of styles) assert.deepEqual(style, styles[0]);
+  const previousDates = await page.locator("#from,#until").evaluateAll(nodes => nodes.map(n=>n.value));
+  await page.click("#dateButton");
+  await page.click("#dateButton .dateClose");
+  assert.equal(await page.isVisible("#calendarPicker"),false);
+  assert.deepEqual(await page.locator("#from,#until").evaluateAll(nodes => nodes.map(n=>n.value)), previousDates);
+  const beforeMenu = await editorBox();
+  await page.click("#categoryButton");
+  assert.deepEqual(await editorBox(), beforeMenu);
+  assert.equal(await page.locator("#choiceList .choiceIcon").count(),13);
+  await page.fill("#categorySearch","выходные");
+  await page.click("#choiceList button");
+  assert.match(await page.innerText("#categoryButton"), /Каникулы и выходные/);
   await page.click("#categoryButton");
   await page.fill("#categorySearch","поезд");
   await page.click("#choiceList button");
   assert.equal(await page.inputValue("#category"),"3");
+  const beforeRepeat = await editorBox();
   await page.click("#repeatButton");
+  assert.deepEqual(await editorBox(), beforeRepeat);
+  const menuBox = await page.locator("#choicePanel").boundingBox();
+  assert.ok(menuBox.y >= 0 && menuBox.y + menuBox.height <= page.viewportSize().height);
   await page.locator("#choiceList button").first().click();
   for(const [value,edge] of [["0000","00:00"],["2359","23:59"]]){
     await page.fill("#time",value);
@@ -255,6 +336,12 @@ try {
     assert.equal(times.length,5);
     assert.ok(times.includes(edge)&&times.every(t=>/^([01]\d|2[0-3]):[0-5]\d$/.test(t)));
   }
+  await page.fill("#time","");
+  assert.ok(await page.isVisible("#clearTime"));
+  await page.locator("form").screenshot({path:"test-results/editor-empty-time.png"});
+  await page.click("#clearTime");
+  assert.equal(await page.isVisible("#clockPicker"),false);
+  assert.equal(await page.isVisible("#clearTime"),false);
   await page.fill("#time","1000");
   await page.locator("#quickTimes button").nth(2).click();
   await page.click("#time");
@@ -271,8 +358,14 @@ try {
   await page.locator("form input").first().fill("Поездка");
   save(2027, [{ ...second, name: "Другая правка" }]);
   await page.click("form button[type=submit]");
-  await page.getByText("Повторить", { exact: true }).waitFor();
-  await wait(() => page.getByText("Повторить", { exact: true }).click());
+  const idle = () => page.evaluate(async () => {
+    const storage = await import("/client/storage.js");
+    await storage.pending;
+    if (storage.waiting) throw Error("Save queue did not drain");
+  });
+  await idle();
+  assert.equal(await page.isVisible("#notice"), false);
+  assert.deepEqual(patches.at(-1).upsert.map(p => p.id), [trip.id]);
   assert.deepEqual(
     db
       .read(2027)
@@ -339,8 +432,10 @@ try {
   await page.keyboard.press("Enter");
   await page.click("#dateButton");
   await page.check("#flexible");
-  await page.selectOption("#flexMonth", "6");
-  await page.selectOption("#flexLength", "21");
+  await page.click("#flexMonthButton");
+  await page.locator("#choiceList button").filter({hasText:/^Июль$/i}).click();
+  await page.click("#flexLengthButton");
+  await page.locator("#choiceList button").filter({hasText:/^3 недели$/i}).click();
   await wait(() => page.click("form button[type=submit]"));
   assert.equal(db.read(2027).plans[0].flexMonth, "2027-07");
   await page.click("#scope button:last-child");
@@ -464,6 +559,38 @@ try {
     assert.equal(result.events, n);
     console.log(result);
   }
+  await go(2027);
+  // Force concurrent writes immediately before the first PATCH reaches the server.
+  const extra = event("Новая запись", 32);
+  let concurrent = extra;
+  await page.route("**/api/2027", route => {
+    if (concurrent && route.request().method() === "PATCH") {
+      save(2027, [concurrent]);
+      concurrent = null;
+    }
+    return route.continue();
+  });
+  await page.evaluate(async () => {
+    const { commit } = await import("/client/storage.js");
+    const { state } = await import("/client/state.js");
+    for (const note of ["Первая", "Вторая"])
+      commit(state.plans.map((p,i) => i ? p : {...p, note}));
+  });
+  await idle();
+  assert.ok(db.read(2027).plans.some(p => p.id === extra.id));
+  assert.equal(db.read(2027).plans[0].note, "Вторая");
+  concurrent = {...extra, name: "Чужая версия"};
+  await page.evaluate(async id => {
+    const { commit } = await import("/client/storage.js");
+    const { state } = await import("/client/state.js");
+    commit(state.plans.filter(p => p.id !== id));
+  }, extra.id);
+  const retry = page.getByText("Повторить", { exact: true });
+  await retry.waitFor();
+  assert.equal(db.read(2027).plans.find(p => p.id === extra.id).name, "Чужая версия");
+  page.once("dialog", dialog => dialog.accept());
+  await wait(() => retry.click());
+  assert.ok(!db.read(2027).plans.some(p => p.id === extra.id));
   assert.deepEqual(errors, []);
   console.log(browser.browserType().name(), "— все проверки пройдены");
 } finally {

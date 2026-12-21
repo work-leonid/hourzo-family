@@ -67,43 +67,110 @@ function save(before) {
   }
   enqueue(state.plans);
 }
+// A merge includes every edit queued so far. Older snapshots must never
+// run against the new baseline, or they could undo incoming changes.
+let generation = 0;
 function enqueue(snapshot) {
+  const queued = generation;
   waiting++;
   pending = pending
-    .then(async () => {
-      if (failed) return;
-      const patch = changes(saved, snapshot);
-      if (!patch.upsert.length && !patch.remove.length) {
-        if (offline) {
-          await draft(year, null);
-          offline = false;
-          $("#notice").hidden = true;
-        }
-        return;
-      }
-      if (draft && (offline || !navigator.onLine)) return defer(snapshot);
-      const res = await transport(api, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ format: 3, revision, ...patch }),
-      }).catch((e) => {
-        if (draft && e instanceof TypeError) return null;
-        throw e;
-      });
-      if (!res) return defer(snapshot);
-      if (res.status === 409)
-        return recover(
-          "Календарь изменился в другой вкладке. Твои правки остались здесь.",
-        );
-      if (!res.ok) throw Error();
-      revision = (await res.json()).revision;
-      saved = snapshot;
-      if (draft) await draft(year, null).catch(() => {});
+    .then(() => {
+      if (!failed && queued === generation) return persist(snapshot, 3);
     })
     .catch(() =>
       recover("Правки ещё не сохранены. Проверь соединение с календарём."),
     )
     .finally(() => waiting--);
+}
+async function persist(snapshot, retries) {
+  const patch = changes(saved, snapshot);
+  if (!patch.upsert.length && !patch.remove.length) {
+    if (draft) await draft(year, null);
+    if (offline) {
+      offline = false;
+      $("#notice").hidden = true;
+    }
+    return;
+  }
+  if (draft && (offline || !navigator.onLine)) return defer(snapshot);
+  const res = await transport(api, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ format: 3, revision, ...patch }),
+  }).catch((e) => {
+    if (draft && e instanceof TypeError) return null;
+    throw e;
+  });
+  if (!res) return defer(snapshot);
+  if (res.status === 409) {
+    if (!retries)
+      return recover("Календарь снова изменился. Твои правки остались здесь.");
+    if (!(await mergeLatest(false)))
+      return recover(
+        "Одни и те же события изменены с двух сторон. Нажми «Повторить», чтобы проверить правки.",
+      );
+    return persist(state.plans, retries - 1);
+  }
+  if (!res.ok) throw Error();
+  revision = (await res.json()).revision;
+  saved = snapshot;
+  if (draft) await draft(year, null).catch(() => {});
+}
+
+// SQLite returns event fields in storage order, which can differ from the editor.
+function sameEvent(a, b) {
+  if (!a || !b) return a === b;
+  const fields = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const key of fields)
+    if (JSON.stringify(a[key]) !== JSON.stringify(b[key])) return false;
+  return true;
+}
+
+async function mergeLatest(interactive) {
+  const res = await transport(api);
+  if (!res.ok) throw Error();
+  const remote = await res.json();
+  // The editor and drag preview hold a copy indexed by position.
+  while (!form.hidden || state.drag)
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  const local = changes(saved, state.plans);
+  const base = new Map(saved.map((p) => [p.id, p]));
+  const updates = new Map(local.upsert.map((p) => [p.id, p]));
+  const removed = new Set(local.remove);
+  const remoteById = new Map(remote.plans.map((p) => [p.id, p]));
+  const conflicts = [...updates.keys(), ...removed].filter(
+    (id) =>
+      !sameEvent(base.get(id), remoteById.get(id)) &&
+      !sameEvent(updates.get(id), remoteById.get(id)),
+  );
+  if (conflicts.length) {
+    if (!interactive) return false;
+    const names = conflicts.map(
+      (id) => (updates.get(id) || base.get(id)).name,
+    );
+    if (
+      !confirm(
+        "Изменены с двух сторон — " +
+          names.join(", ") +
+          ". Сохранить твою версию этих событий?",
+      )
+    )
+      return false;
+  }
+  const merged = [];
+  for (const p of remote.plans) {
+    const update = updates.get(p.id);
+    if (!removed.has(p.id))
+      merged.push(update && !sameEvent(update, p) ? update : p);
+    updates.delete(p.id);
+  }
+  state.plans = merged.concat([...updates.values()]);
+  revision = remote.revision;
+  saved = remote.plans;
+  historyStack = [];
+  generation++;
+  render();
+  return true;
 }
 function recover(message) {
   fail(message);
@@ -113,42 +180,7 @@ function recover(message) {
   retry.onclick = async () => {
     retry.disabled = true;
     try {
-      const res = await transport(api);
-      if (!res.ok) throw Error();
-      const remote = await res.json();
-      const local = changes(saved, state.plans);
-      const incoming = changes(saved, remote.plans);
-      const touched = new Set([
-        ...incoming.remove,
-        ...incoming.upsert.map((p) => p.id),
-      ]);
-      const updates = new Map(local.upsert.map((p) => [p.id, p]));
-      const removed = new Set(local.remove);
-      const conflicts = [...updates.keys(), ...removed].filter((id) =>
-        touched.has(id),
-      );
-      if (conflicts.length) {
-        const names = conflicts.map(
-          (id) => (updates.get(id) || saved.find((p) => p.id === id)).name,
-        );
-        if (
-          !confirm(
-            "Изменены с двух сторон — " +
-              names.join(", ") +
-              ". Сохранить твою версию этих событий?",
-          )
-        )
-          return;
-      }
-      const merged = [];
-      for (const p of remote.plans) {
-        if (!removed.has(p.id)) merged.push(updates.get(p.id) ?? p);
-        updates.delete(p.id);
-      }
-      state.plans = merged.concat([...updates.values()]);
-      revision = remote.revision;
-      saved = remote.plans;
-      historyStack = [];
+      if (!(await mergeLatest(true))) return;
       failed =
         board.inert =
         $("header").inert =
@@ -157,7 +189,6 @@ function recover(message) {
         $("#mobileQuick").inert =
           false;
       box.hidden = true;
-      render();
       enqueue(state.plans);
     } catch {
       retry.textContent = "Попробовать ещё раз";

@@ -1,3 +1,4 @@
+import { familyAvatars } from "../../shared/avatars.js";
 import { installClearance } from "./clearance.js";
 import {securityUI} from "./security.js";
 import { bindDialog } from "../../shared/dialog.js";
@@ -504,10 +505,10 @@ function settings(me: Me, f: Family, details: Details) {
   let connected:Set<string>|null=null;
   function renderMembers(list: Details["members"]) {
     members.replaceChildren();
+    const memberAvatar = familyAvatars(details.people, list.map(m => m.name));
     for (const m of list) {
       const row = node("div", members, "", "row member");
-      node("b", row, m.name.slice(0, 1).toUpperCase(), "initial").ariaHidden =
-        "true";
+      row.append(memberAvatar(m.name));
       const identity=node("div",row,"","member-identity");
       node("span",identity,m.name);
       if(admin && m.userId!==me.id && connected){
@@ -680,10 +681,10 @@ function settings(me: Me, f: Family, details: Details) {
     ),
   );
   const chips = node("div", family, "", "participants");
+  const avatar = familyAvatars(details.people);
   for (const name of details.people) {
     const chip = node("span", chips);
-    node("b", chip, name.slice(0, 1).toUpperCase(), "initial").ariaHidden =
-      "true";
+    chip.append(avatar(name));
     node("span", chip, name);
   }
   if (admin) {

@@ -12,7 +12,7 @@
     <div class="brand">
       <h1>Наш год</h1>
       <select id="year" aria-label="Год"></select>
-      <div id="people"></div>
+      <div id="people" class="familyPicker"></div>
     </div>
     <nav><button>Плакат</button><button>Сезоны</button></nav>
     <div id="scope"></div>
@@ -103,7 +103,7 @@
     <div class="when">
       <input id="from" type="hidden" /><input id="until" type="hidden" />
       <button
-        id="dateButton"
+        id="dateButton" class="editorField"
         type="button"
         aria-expanded="false"
         aria-controls="calendarPicker"
@@ -113,8 +113,9 @@
           <path d="M7 3v5M17 3v5M3 11h18" />
         </svg>
         <span></span>
+        <svg class="dateClose" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18L18 6" /></svg>
       </button>
-      <div class="timeBox">
+      <div class="timeBox editorField">
         <svg viewBox="0 0 24 24">
           <circle cx="12" cy="12" r="9" />
           <path d="M12 7v5l3 2" />
@@ -159,18 +160,13 @@
     </div>
     <div id="clockPicker" hidden>
       <div id="quickTimes"></div>
+      <select id="eventZone" hidden></select>
     </div>
-    <div id="eventCity" hidden>
-      <label><span id="cityLabel"></span><select id="eventZone"></select></label>
-      <small id="localTime" aria-live="polite"></small>
-    </div>
+    <small id="localTime" aria-live="polite" hidden></small>
     <div class="guests">
-      <div id="owners"></div>
-      <span id="ownerNames"></span>
+      <div id="owners" class="familyPicker"></div>
     </div>
     <div class="choices">
-      <button type="button" id="categoryButton" aria-expanded="false" aria-controls="choicePanel"></button>
-      <button type="button" id="repeatButton" aria-expanded="false" aria-controls="choicePanel"></button>
       <select hidden aria-label="Тип события" id="category"></select>
       <select hidden aria-label="Повтор" id="repeat">
         <option value="none">Без повтора</option>
@@ -178,8 +174,8 @@
         <option value="annual">Каждый год</option>
       </select>
     </div>
-    <div id="choicePanel" hidden>
-      <input type="search" id="categorySearch" autocomplete="off" hidden />
+    <div id="choicePanel" role="group" hidden>
+      <input type="search" id="categorySearch" class="editorField" autocomplete="off" hidden />
       <div id="choiceList"></div>
     </div>
     <input id="annual" type="checkbox" hidden /><input
@@ -189,7 +185,7 @@
     />
     <label id="birthRow" class="fields"
       >Год рождения<input
-        id="birth"
+        id="birth" class="editorField"
         type="number"
         min="1800"
         placeholder="Год рождения"
@@ -207,10 +203,10 @@
     </div>
     <details id="notes">
       <summary>Заметка и ссылка</summary>
-      <textarea id="note" placeholder="Заметка" maxlength="3000"></textarea>
+      <textarea id="note" class="editorField" placeholder="Заметка" maxlength="3000"></textarea>
       <div class="fields">
         <input
-          id="url"
+          id="url" class="editorField"
           type="url"
           placeholder="https://"
           pattern="https?://.+"
@@ -221,7 +217,7 @@
         <summary>Предложить семье</summary>
         <label class="weekly"><input type="checkbox" id="proposal" />Предложить семье</label>
         <div id="discussion"></div>
-        <input id="comment" maxlength="600" placeholder="Комментарий" />
+        <input id="comment" class="editorField" maxlength="600" placeholder="Комментарий" />
       </details>
     </details>
     <div class="actions">

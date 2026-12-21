@@ -1,3 +1,4 @@
+import { familyAvatars } from "../shared/avatars.js";
 import {
   $,
   icon,
@@ -100,30 +101,30 @@ function toggleFilters(open) {
 }
 filterButton.onclick = () => toggleFilters(filters.hidden);
 updateFilters();
+const avatar = familyAvatars(family);
 function familyButtons(root, values, filter = false) {
   root.replaceChildren();
-  if (!filter)
-    $("#ownerNames").textContent = values.length
-      ? values.join(", ")
-      : "Вся семья";
-  for (const [index, person] of ["Все", ...family].entries()) {
-    const b = action(root, person[0], () => {
-      if (index === 0) values.length = 0;
-      else if (values.includes(person))
-        values.splice(values.indexOf(person), 1);
+  const names = ["Все", ...family];
+  function update() {
+    names.forEach((name, i) => {
+      root.children[i].setAttribute("aria-pressed", i ? values.includes(name) : !values.length);
+    });
+  }
+  names.forEach((person, index) => {
+    const b = action(root, index ? "" : person, () => {
+      if (!index) values.length = 0;
+      else if (values.includes(person)) values.splice(values.indexOf(person), 1);
       else values.push(person);
-      familyButtons(root, values, filter);
+      update();
       if (filter) redraw();
     });
     b.type = "button";
     b.title = person;
     b.setAttribute("aria-label", person);
-    if (index === 0) b.textContent = person;
-    b.setAttribute(
-      "aria-pressed",
-      index === 0 ? !values.length : values.includes(person),
-    );
-  }
+    if (index) b.append(avatar(person));
+    else b.className = "wholeFamily";
+  });
+  update();
 }
 $("#overview").onclick = () => {
   state.big = !state.big;

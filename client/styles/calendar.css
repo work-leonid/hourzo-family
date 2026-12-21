@@ -379,12 +379,6 @@ nav button {
 .highlight .bar.marked span {
   font-weight: 600;
 }
-#note {
-  margin: 2px 3px 5px;
-  line-height: 1.34;
-  font-size: 13px;
-  color: light-dark(oklch(0.434 0.012 181), oklch(0.886 0.01 181));
-}
 
 #tip {
   padding: 5px 8px;
@@ -392,15 +386,6 @@ nav button {
   font-size: 12px;
   box-shadow: 0 2px 8px light-dark(oklch(0.238 0.023 150 / 0.086), oklch(0.238 0.019 150 / 0.086));
   white-space: nowrap;
-}
-#note:empty {
-  display: none;
-}
-#note {
-  width: 100%;
-  overflow-wrap: anywhere;
-  max-height: 35vh;
-  overflow: auto;
 }
 header .tools {
   position: relative;
@@ -467,17 +452,6 @@ form button {
   background: light-dark(oklch(0.52 0.086 158), oklch(0.826 0.072 158));
   border-radius: 50%;
 }
-#category {
-  max-width: 49%;
-  font-family: inherit;
-  font-size: 12px;
-  color: light-dark(oklch(0.459 0.018 158), oklch(0.868 0.015 158));
-  background: light-dark(oklch(0.969 0.004 122), oklch(0.228 0.003 122));
-  border: 0;
-  border-radius: 5px;
-  padding: 3px;
-  cursor: pointer;
-}
 
 form {
   display: grid;
@@ -527,6 +501,27 @@ form small {
   z-index: 6;
   background: light-dark(oklch(0.375 0.055 162 / 0.063), oklch(0.928 0.046 162 / 0.063));
   pointer-events: none;
+}
+/* Match month headings and dates to their seasonal band. */
+:where([data-season]) .label:is(:hover, :focus-visible),
+:where([data-season]) .month:is(:hover, :focus-visible),
+:where([data-season]) .day.pointed {
+  background: light-dark(
+    oklch(63% 0.14 var(--season-hue) / 18%),
+    oklch(78% 0.11 var(--season-hue) / 19%)
+  );
+  color: light-dark(oklch(36% 0.07 var(--season-hue)), oklch(91% 0.05 var(--season-hue)));
+  box-shadow: none;
+}
+:where([data-season]) .day.pointed::after {
+  background: none;
+  box-shadow: inset 0 0 0 1px light-dark(
+    oklch(47% 0.1 var(--season-hue) / 18%),
+    oklch(84% 0.1 var(--season-hue) / 22%)
+  );
+}
+#tip[data-season]:not(.dragging) {
+  background: light-dark(oklch(34% 0.045 var(--season-hue)), oklch(92% 0.035 var(--season-hue)));
 }
 #tip {
   white-space: pre-line;
@@ -628,10 +623,6 @@ form {
 
 #filters button + button {
   margin-top: 1px;
-}
-#category {
-  max-width: 100%;
-  width: 100%;
 }
 .badge {
   display: flex;
@@ -778,8 +769,6 @@ form {
   overflow: hidden;
 }
 .brand,
-#people,
-#owners,
 .fields,
 .fields label {
   display: flex;
@@ -796,8 +785,57 @@ form {
   background: none;
   cursor: pointer;
 }
-#people button,
-#owners button,
+.familyPicker {
+  display:flex;
+  align-items:center;
+  gap:4px;
+  min-width:0;
+}
+#people {
+  max-width:32vw;
+  overflow-x:auto;
+  scrollbar-width:none;
+}
+#owners {flex-wrap:wrap;padding-block:2px}
+.familyPicker button {
+  flex:none;
+  display:grid;
+  place-items:center;
+  width:36px;
+  height:36px;
+  padding:3px;
+  border-radius:50%;
+  background:transparent;
+  user-select:none;
+  -webkit-user-select:none;
+}
+.familyPicker button:hover .familyAvatar {
+  outline:1px solid currentColor;
+  outline-offset:1px;
+}
+.familyPicker button[aria-pressed=true] .familyAvatar {
+  outline:2px solid var(--control-accent);
+  outline-offset:1px;
+}
+.familyPicker button:focus-visible {
+  outline:2px dashed var(--control-accent);
+  outline-offset:-2px;
+}
+.familyPicker .wholeFamily {
+  width:auto;
+  height:30px;
+  padding:0 10px;
+  margin-right:2px;
+  border-radius:20px;
+  font-size:12px;
+  font-weight:550;
+  color:var(--control-ink);
+  background:var(--tabs-bg);
+}
+.familyPicker .wholeFamily[aria-pressed=true] {
+  background:var(--control-accent);
+  color:var(--control-on-accent);
+}
 #overview {
   font-size: 12px;
   height: 28px;
@@ -805,16 +843,6 @@ form {
   padding: 0 9px;
   color: light-dark(oklch(0.475 0.02 159), oklch(0.857 0.017 159));
 }
-#people button {
-  min-width: 27px;
-  padding: 0 6px;
-  border-radius: 50%;
-}
-#people button:first-child {
-  border-radius: 8px;
-}
-#people button[aria-pressed="true"],
-#owners button[aria-pressed="true"],
 #overview[aria-pressed="true"],
 #alternatives button[aria-pressed="true"] {
   background: light-dark(oklch(0.442 0.054 173), oklch(0.88 0.045 173));
@@ -867,39 +895,6 @@ form {
   background: light-dark(oklch(0.94 0.013 160), oklch(0.263 0.011 160)) !important;
   box-shadow: inset 0 3px light-dark(oklch(0.505 0.093 161), oklch(0.836 0.078 161));
 }
-#note,
-#note:empty {
-  display: block;
-  margin: 4px 0;
-  resize: vertical;
-  min-height: 69px;
-  max-height: 140px;
-  width: 100%;
-  background: light-dark(oklch(0.972 0.004 122), oklch(0.225 0.003 122));
-  border: 0;
-  border-radius: 5px;
-  padding: 6px;
-  font: 13px/1.4 inherit;
-  font-family: inherit;
-}
-#time,
-#url,
-#birth {
-  background: light-dark(oklch(0.972 0.004 122), oklch(0.225 0.003 122));
-  font-size: 12px;
-  padding: 5px;
-  border-radius: 5px;
-}
-#time {
-  width: 110px;
-}
-#birth {
-  width: 130px;
-  margin-left: auto;
-}
-#url {
-  min-width: 0;
-}
 #notes,
 .fields {
   font-size: 12px;
@@ -921,13 +916,6 @@ summary {
   max-width: min(320px, 90vw);
   overflow-wrap: anywhere;
 }
-#owners {
-  justify-content: space-between;
-  gap: 1px;
-}
-#owners button {
-  padding: 0 6px;
-}
 #mobileDays {
   display: none;
 }
@@ -944,9 +932,7 @@ summary {
   .brand h1 {
     font-size: 22px;
   }
-  #people {
-    gap: 1px;
-  }
+  header #people {max-width:62vw}
 }
 @media (max-width: 850px) {
   .brand {
@@ -1026,10 +1012,6 @@ summary {
     position: fixed;
     top: 98px;
     right: 8px;
-  }
-  #people button {
-    min-width: 24px;
-    padding: 0 4px;
   }
   .brand {
     gap: 0;
@@ -1135,9 +1117,7 @@ form :focus-visible {
 .planTitle,
 .guests,
 .pickerHead,
-.pickerFooter,
-.timeBox,
-#dateButton {
+.pickerFooter {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1184,40 +1164,6 @@ form :focus-visible {
 .choices {
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
 }
-#dateButton,
-.timeBox,
-#eventZone,
-#category,
-#flexFields select,
-#repeat {
-  background: light-dark(oklch(0.965 0.004 135), oklch(0.233 0.004 135));
-  color: light-dark(oklch(0.37 0.026 160), oklch(0.931 0.022 160));
-  padding: 0 9px;
-  font-size: 13px;
-  height: 33px;
-  border-radius: 8px;
-  width: 100%;
-  max-width: none;
-  min-width: 0;
-  justify-content: flex-start;
-  border: 0;
-  font-family: inherit;
-  cursor: pointer;
-}
-#eventZone,
-#category,
-#flexFields select,
-#repeat {
-  padding: 0 6px;
-  text-overflow: ellipsis;
-}
-#dateButton:hover,
-#dateButton[aria-expanded="true"],
-.timeBox:focus-within,
-#category:hover,
-#repeat:hover {
-  background: light-dark(oklch(0.944 0.012 154), oklch(0.258 0.01 154));
-}
 #dateButton span {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -1229,52 +1175,6 @@ form :focus-visible {
   outline: none;
   min-width: 0;
   width: 100%;
-}
-#owners {
-  gap: 6px;
-  justify-content: flex-start;
-}
-#owners button {
-  border-radius: 50%;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  flex: none;
-  font-weight: 550;
-  font-size: 12px;
-  background: light-dark(oklch(0.951 0.007 132), oklch(0.249 0.006 132));
-  color: light-dark(oklch(0.432 0.025 165), oklch(0.887 0.021 165));
-}
-#owners button:first-child {
-  width: 39px;
-  border-radius: 14px;
-}
-#owners button:nth-child(2) {
-  background: light-dark(oklch(0.931 0.02 257), oklch(0.274 0.017 257));
-  color: light-dark(oklch(0.48 0.07 252), oklch(0.854 0.058 252));
-}
-#owners button:nth-child(3) {
-  background: light-dark(oklch(0.936 0.038 76), oklch(0.268 0.032 76));
-  color: light-dark(oklch(0.507 0.091 67), oklch(0.835 0.076 67));
-}
-#owners button:nth-child(4) {
-  background: light-dark(oklch(0.921 0.033 314), oklch(0.286 0.028 314));
-  color: light-dark(oklch(0.492 0.112 310), oklch(0.846 0.094 310));
-}
-#owners button:nth-child(5) {
-  background: light-dark(oklch(0.926 0.029 359), oklch(0.28 0.024 359));
-  color: light-dark(oklch(0.485 0.131 6), oklch(0.851 0.11 6));
-}
-#owners button[aria-pressed="true"] {
-  background: light-dark(oklch(0.41 0.055 171), oklch(0.903 0.046 171));
-  color: light-dark(oklch(1.0 0.0 0), oklch(0.19 0.0 0));
-  box-shadow: none;
-}
-#ownerNames {
-  font-size: 12px;
-  line-height: 1.3;
-  text-align: right;
-  color: light-dark(oklch(0.533 0.023 164), oklch(0.817 0.019 164));
 }
 #notes summary {
   list-style: none;
@@ -1370,15 +1270,7 @@ form :focus-visible {
   .when {
     grid-template-columns: minmax(0, 1fr) 78px;
   }
-  #dateButton,
-  .timeBox {
-    font-size: 12px;
-    padding: 0 5px;
-    gap: 4px;
-  }
-  #owners {
-    gap: 4px;
-  }
+
 }
 #birthRow #birth {
   width: 100px;
@@ -1608,10 +1500,6 @@ form :focus-visible {
   font-size: 13px;
   margin-top: 5px;
 }
-#flexFields select {
-  width: 50%;
-  min-width: 0;
-}
 #flexHelp {
   display: block;
   margin-top: 5px;
@@ -1824,19 +1712,35 @@ details.change[open] > summary::before {
   font-size: 14px;
   font-weight: 600;
 }
-#eventCity label {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 9px;
-  color: light-dark(oklch(0.479 0.025 158), oklch(0.854 0.021 158));
-  font-size: 13px;
-}
 #localTime {
   display: block;
   margin-top: 4px;
   font-size: 12px;
   color: light-dark(oklch(0.488 0.033 161), oklch(0.848 0.027 161));
+}
+
+[data-season="winter"] { --season-hue: 240; }
+[data-season="spring"] { --season-hue: 145; }
+[data-season="summer"] { --season-hue: 94; }
+[data-season="autumn"] { --season-hue: 49; }
+
+.seasonBand {
+  position: absolute;
+  inset-block: 0;
+  pointer-events: none;
+}
+:where(.row[data-season]) .label { background: inherit; }
+.row[data-season], .seasonBand, #mobileMonth[data-season]:not(:empty) {
+  background: light-dark(
+    oklch(97.8% 0.015 var(--season-hue)),
+    oklch(22% 0.016 var(--season-hue))
+  );
+}
+:where(.row[data-season]) .off {
+  background: light-dark(rgb(34 49 45 / 4%), rgb(255 255 255 / 5%));
+}
+:where(.row[data-season]) .day {
+  border-left-color: light-dark(rgb(34 49 45 / 9%), rgb(255 255 255 / 10%));
 }
 
 .season-icon {
@@ -1874,7 +1778,7 @@ details.change[open] > summary::before {
     padding:0;
     gap:4px;
   }
-  #mobileMonth .weekend {background:light-dark(oklch(0.955 0.007 124), oklch(0.245 0.006 124))}
+  #mobileMonth .weekend {background:light-dark(rgb(34 49 45 / 4%), rgb(255 255 255 / 5%))}
   #mobileMonth [aria-current] {box-shadow:inset 0 0 0 1px light-dark(oklch(0.559 0.062 168), oklch(0.799 0.052 168))}
   #mobileMonth [aria-pressed=true],#mobileQuick #quickAdd {color:light-dark(oklch(1.0 0.0 0), oklch(0.19 0.0 0));background:light-dark(oklch(0.403 0.06 171), oklch(0.908 0.05 171))}
   #mobileMonth .marks {display:flex;gap:2px;height:3px}
@@ -1902,7 +1806,7 @@ details.change[open] > summary::before {
 #team summary {list-style:none;cursor:pointer;padding:5px 0}
 #team summary::before {content:"＋ ";opacity:.6}
 #team[open] summary::before {content:"− "}
-#team input:not([type=checkbox]),#team select {width:100%;margin:4px 0;padding:8px;border:0;border-radius:8px;background:light-dark(oklch(.96 .008 165),oklch(.3 .012 165));font:inherit;color:inherit}
+#team .editorField {margin:4px 0}
 #discussion {max-height:130px;overflow:auto;overflow-wrap:anywhere}
 #discussion button,.unread {color:light-dark(oklch(.4 .09 165),oklch(.82 .09 165));font-weight:650}
 .unread::after {content:" •"}
@@ -2012,28 +1916,6 @@ body.wishes-view {
   header nav:has(#wishes) button { padding-inline:5px; font-size:12px; }
 }
 
-/* Keep the date and time pickers compact inside the calendar popover. */
-form :is(#dateButton,.timeBox,#eventZone,#category,#flexFields select,#repeat,#birth,#team #comment,#url,#note) {
-  min-height:38px;
-  border-radius:var(--control-radius);
-  border:var(--control-stroke);
-  background-color:var(--control-surface);
-  color:var(--control-ink);
-}
-form :is(#eventZone,#category,#flexFields select,#repeat) {
-  appearance:none;
-  padding-inline:8px 26px;
-  background-image:var(--control-arrow);
-  background-size:6px 8px;
-  background-position:right 14px center,right 8px center;
-  background-repeat:no-repeat;
-}
-form :is(#dateButton,select,#birth,#comment,#url,#note):focus-visible,
-form .timeBox:focus-within {
-  outline:2px solid var(--control-accent);
-  outline-offset:-2px;
-  box-shadow:var(--control-focus);
-}
 form .actions button[type=submit], #panel button.primary {
   border-radius:var(--control-radius);
   background:var(--control-accent);
@@ -2052,61 +1934,124 @@ form .actions button[type=submit] {
 
 /* Event editor */
 form:has(.planTitle) {
-  width:min(410px,96vw);
-  padding:16px 20px 20px;
+  width:min(364px,96vw);
+  padding:12px 14px 14px;
   border-radius:11px;
   gap:6px;
+  --field-height:38px;
+  --field-radius:9px;
+  --field-size:13px;
   --field-tint:color-mix(in srgb,var(--control-ink) 5%,var(--control-surface));
 }
 .planTitle {min-height:40px}
 .planTitle input,.planTitle input:focus {font-size:17px}
-form .when,form .choices {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-form :is(#dateButton,.timeBox),form .choices button {
-  display:flex;align-items:center;min-width:0;width:100%;height:auto;min-height:44px;
-  font-size:14px;border-radius:11px;padding:7px 11px;background:var(--control-surface);
-  border:var(--control-stroke);color:var(--control-ink);gap:8px;text-align:left;
+form :is(.when,.choices,#flexFields) {
+  display:grid;
+  grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);
+  gap:6px;
 }
-form #dateButton span {white-space:normal;overflow-wrap:anywhere}
-form .choices button {justify-content:space-between}
-form .choices button::after {
+form .editorField {
+  box-sizing:border-box;
+  min-width:0;
+  width:100%;
+  height:auto;
+  min-height:var(--field-height);
+  font:inherit;
+  font-size:var(--field-size);
+  border-radius:var(--field-radius);
+  padding:5px 10px;
+  background:var(--field-tint);
+  border:0;
+  color:var(--control-ink);
+  text-align:left;
+}
+form .editorField:is(button,div),form .editorSelect {
+  display:flex;
+  align-items:center;
+  justify-content:flex-start;
+  gap:6px;
+}
+form .editorField:is(:hover,[aria-expanded=true]) {
+  background:color-mix(in srgb,var(--control-accent) 10%,var(--control-surface));
+}
+form .editorField:is(:focus-visible,:has(:focus-visible)) {
+  outline:2px solid var(--control-accent);
+  outline-offset:-2px;
+  box-shadow:var(--control-focus);
+}
+form .editorField[aria-expanded=true] {color:var(--control-accent)}
+form .editorField span {white-space:normal;overflow-wrap:anywhere}
+form .editorSelect::after {
   content:"";flex:none;width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;
-  transform:translateY(-2px) rotate(45deg);margin-inline:3px;opacity:.8
+  transform:translateY(-2px) rotate(45deg);margin:0 3px 0 auto;opacity:.8
 }
-form .choices button[aria-expanded=true]::after{transform:translateY(2px) rotate(225deg)}
-form .choices button[aria-expanded=true]{border-color:var(--control-accent);color:var(--control-accent)}
+form .editorSelect[aria-expanded=true]::after{transform:translateY(2px) rotate(225deg)}
+form .editorSelect.compact {
+  margin:4px auto 0;padding:4px 8px;width:fit-content;height:auto;min-height:28px;
+  font-size:12px;color:var(--control-accent);border-radius:var(--field-radius);
+}
 form #clearTime{flex:none;width:30px;height:32px;margin:-5px -6px -5px 0}
 form .timeBox{cursor:text}
 form #time:focus-visible{outline:none}
-form #clockPicker,form #choicePanel{padding:6px;background:var(--field-tint);border-radius:11px}
+form #clockPicker{padding:6px;background:var(--field-tint);border-radius:11px}
 #quickTimes:empty{display:none}
 #quickTimes:has(button){grid-template-columns:repeat(5,minmax(0,1fr))}
 #quickTimes:not(:has(button)){display:block;font-size:13px;padding:6px}
-form #quickTimes button{height:38px;background:var(--control-surface);border-radius:8px;color:var(--control-accent)}
+form #quickTimes button{height:var(--field-height);background:var(--control-surface);border-radius:var(--field-radius);color:var(--control-accent)}
 form #quickTimes button.chosen{background:var(--control-accent);color:var(--control-on-accent);font-weight:600}
-#choiceList{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;font-size:13px}
-#categorySearch{background:var(--control-surface);border-radius:8px;padding:9px;margin-bottom:5px}
+form #choicePanel {
+  position:fixed;
+  z-index:2;
+  display:flex;flex-direction:column;
+  background:var(--control-surface);
+  color:var(--control-ink);
+  border:var(--control-stroke);
+  border-radius:11px;
+  box-shadow:0 6px 24px rgb(0 0 0 / .14);
+  padding:5px;
+}
+#choiceList{overflow:auto;overscroll-behavior:contain;display:grid;flex:auto;grid-auto-rows:max-content;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;font-size:13px}
+#categorySearch{flex:none;margin-bottom:5px}
 #categorySearch[hidden]+#choiceList{grid-template-columns:1fr}
-#choiceList button,#phrase button{display:flex;justify-content:space-between;text-align:left;width:100%;height:auto;min-height:38px;padding:7px 9px;border-radius:8px;gap:6px}
-#choiceList button[aria-pressed=true],#choiceList button:hover{background:var(--control-surface);color:var(--control-accent)}
+#choiceList button,#phrase button{display:flex;justify-content:space-between;text-align:left;width:100%;height:auto;min-height:var(--field-height);padding:7px 10px;border-radius:var(--field-radius);gap:6px}
+#choiceList button[aria-pressed=true],#choiceList button:hover{background:var(--field-tint);color:var(--control-accent)}
 #choiceList button[aria-pressed=true]::after{content:"✓";margin-left:auto}
 #phrase button{background:color-mix(in srgb,var(--control-accent) 10%,var(--control-surface));color:var(--control-accent);overflow-wrap:anywhere}
 #phrase strong{flex:none}
-form #owners{justify-content:flex-start;flex-wrap:wrap;gap:7px;padding:7px 0}
-form #owners button{height:30px;min-width:30px}
-form #ownerNames{display:none}
-form #notes>summary{padding:9px 0;font-size:14px}
+form #notes>summary{display:flex;align-items:center;padding:8px 2px;font-size:13px}
+form #notes>summary span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+form #notes #note{display:block;margin:4px 0;min-height:76px;max-height:140px;resize:vertical;padding-block:8px;line-height:1.4}
+form #notes #url{flex:1}
 form #notes>summary:before{margin-right:7px}
-form .actions{gap:12px;border-top:var(--control-stroke);margin-top:4px;padding-top:15px}
-form .certainty{padding:3px;border-radius:11px;flex:none}
-form .certainty button{height:38px;padding-inline:10px;border-radius:8px;font-size:13px}
-form .actions button[type=submit]{width:auto;flex:1;min-width:0;height:44px;border-radius:11px;font-size:14px}
+form .actions{gap:8px;border-top:var(--control-stroke);margin-top:0;padding-top:10px}
+form .certainty{padding:3px;border-radius:var(--field-radius);flex:none}
+form .certainty button{height:calc(var(--field-height) - 6px);padding-inline:8px;border-radius:6px;font-size:var(--field-size)}
+form .actions button[type=submit]{width:auto;flex:1;min-width:0;height:var(--field-height);min-height:var(--field-height);border-radius:var(--field-radius);font-size:var(--field-size)}
 form #del{flex:none}
 form:not(:has(#dateButton[aria-expanded=true])) #flexRow:not(:has(#flexible:checked)){display:none}
 @media(max-width:420px){
   form:has(.planTitle){padding:11px 12px 14px}
   form .actions{gap:6px}
   form .certainty button{padding-inline:6px;font-size:12px}
-  form .when,form .choices{gap:6px}
-  form :is(#dateButton,.timeBox),form .choices button{padding-inline:8px;gap:5px;font-size:13px}
+  form .editorField{padding-inline:8px;gap:5px}
   form #time{font-size:16px}
 }
+
+#dateButton .dateClose {margin-left:auto}
+#dateButton[aria-expanded=false] .dateClose {display:none}
+#categoryButton {line-height:15px;padding-block:4px}
+.choiceIcon {flex:none;width:18px;font-size:16px;line-height:1.2;text-align:center}
+#choiceList.illustrated button {
+  justify-content:flex-start;
+  align-items:center;
+  padding:4px 6px;
+  gap:7px;
+  line-height:15px;
+}
+#choiceList .longChoice {grid-column:1/-1}
+#choiceList.illustrated button[aria-pressed=true] {
+  background:color-mix(in srgb,var(--control-accent) 11%,var(--control-surface));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--control-accent) 35%,transparent);
+  font-weight:550;
+}
+#choiceList.illustrated button[aria-pressed=true]::after {content:none}

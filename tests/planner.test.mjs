@@ -50,3 +50,42 @@ test("personal planner is encrypted, preserves wishes and rejects stale edits", 
     /Locked/,
   );
 });
+
+test("calendar additions only save the confirmed event, with date and time", async () => {
+  const device = await makeDevice("fixture", "user", "browser");
+  const doc = { devices: [device.info], revision: 3, records: [], history: [] };
+  let stored;
+  const session = {
+    device,
+    load: async () => doc,
+    store: async (op, next) => {
+      assert.equal(op, "save");
+      stored = next;
+    },
+  };
+  const plan = {
+    name: "Class",
+    a: 42,
+    b: 42,
+    time: "17:30",
+    category: 4,
+    c: 0,
+    kind: 0,
+  };
+  await assert.rejects(
+    wishStore(session, true).addFamilyEvent(2027, plan),
+    /Read only/,
+  );
+  await assert.rejects(
+    wishStore(session).addFamilyEvent(2027, { ...plan, time: "29:00" }),
+    /Invalid change/,
+  );
+  assert.equal(stored, undefined);
+  const next = await wishStore(session).addFamilyEvent(2027, plan);
+  assert.equal(next, stored);
+  assert.equal(next.revision, 4);
+  const { id, ...saved } = next.records[0].plan;
+  assert.ok(id);
+  assert.deepEqual(saved, plan);
+  assert.equal(next.records[0].year, 2027);
+});
