@@ -1,0 +1,15 @@
+data/
+*.sqlite*
+*.db*
+*.pdf
+.env*
+.DS_Store
+node_modules/
+test-results/
+/index.html
+
+.wrangler/
+.dev.vars*
+dist/
+worker-configuration.d.ts
+.wrangler-planimo.json

@@ -1,0 +1,251 @@
+import { calendarFor } from "../shared/recurrence.js";
+import { schoolPeriod, topic } from "../shared/events.js";
+const $ = (s) => document.querySelector(s),
+  board = $("#board"),
+  scope = $("#scope"),
+  tip = $("#tip"),
+  form = $("form"),
+  input = $("form input");
+
+const query = new URLSearchParams(location.search);
+import { displayZone, eventClock } from "../shared/clock.js";
+export const viewingCity = () => displayZone(globalThis.planimo?.prefs.zone);
+const zone = viewingCity();
+const today = zone
+  ? new Intl.DateTimeFormat("sv-SE", { timeZone: zone }).format(new Date())
+  : null;
+const now = today ? new Date(today + "T12:00:00") : new Date();
+const currentYear = now.getFullYear();
+const year = /^20[0-9]{2}$/.test(query.get("year"))
+  ? +query.get("year")
+  : globalThis.planimo
+    ? currentYear
+    : Math.max(2027, currentYear);
+const mobile = matchMedia("(max-width:700px)");
+import { household } from "../shared/local.js";
+const family = globalThis.planimo?.people ?? household;
+const paths = {
+  search: "M20 20l-5-5M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0",
+  health: "M9 3h6v6h6v6h-6v6H9v-6H3V9h6z",
+  cake: "M3 21h18M4 21v-9a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9M4 15q2 3 4 0 2-3 4 0t4 0 4 0M8 10V6m4 4V5m4 5V6M8 3v-.5M12 2v-.5M16 3v-.5",
+  video: "M3 6h11v12H3zM14 10l7-4v12l-7-4",
+  people:
+    "M2 20v-2a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v2M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0M16 4a3 3 0 0 1 0 6M17 13q5 1 5 7",
+  weight: "M3 9v6M6 6v12M9 12h6M18 6v12M21 9v6",
+  undo: "M4 10h10a6 6 0 0 1 0 12h-3 M10 4l-6 6 6 6",
+  filter: "M3 6h6m4 0h8M3 17h11m4 0h3 M9 3v6M15 14v6",
+  exact: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M8 12l3 3 5-6",
+  approx: "M3 10c6-7 12 7 18 0M3 16c6-7 12 7 18 0",
+  bg: "M3 18h18M5 14V6h14v8",
+  trash: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7",
+  ok: "M4 12l5 5L20 6",
+};
+function icon(button, key, label) {
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  button.innerHTML =
+    '<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+    paths[key] +
+    '"/></svg>';
+}
+const kinds = ["Точно", "Примерно"];
+const categories = [
+  "Каникулы и выходные",
+  "Учёба",
+  "Встречи",
+  "Поездки",
+  "Другие",
+  "Спорт и занятия",
+  "Дни рождения",
+  "Здоровье",
+  "Дом и быт",
+  "Гости",
+  "Досуг",
+  "Работа",
+  "Документы",
+];
+// Category IDs are persisted in SQLite. Menu order is independent.
+const palette = [
+  ["#f3e4be", "#795611", "#c89a38"],
+  ["#d6e4f4", "#395e87", "#86a8cb"],
+  ["#e4dcf3", "#65508c", "#a085c8"],
+  ["#c6e9e1", "#146758", "#43a491"],
+  ["#e3e5e4", "#4f5755", "#929c99"],
+  ["#dce2f9", "#4755a1", "#677bce"],
+  ["#f6d9e3", "#923c60", "#d17799"],
+];
+palette.push(
+  ["#f7d7d2", "#913c33", "#d57669"],
+  ["#e4ddcf", "#6a543e", "#aa916a"],
+  ["#eddaf4", "#793488", "#ad6eb9"],
+  ["#d9ebbd", "#466329", "#84ac4e"],
+  ["#d1e3e9", "#315a6e", "#6393a7"],
+  ["#e1dfcd", "#656129", "#a49f63"],
+);
+const order = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 4];
+const months =
+  "Январь Февраль Март Апрель Май Июнь Июль Август Сентябрь Октябрь Ноябрь Декабрь".split(
+    " ",
+  );
+const { D, weekday, iso, indexOfDate, segments } = calendarFor(year);
+const dates = Array.from({ length: D(12) }, (_, d) => new Date(year, 0, d + 1));
+const date = (d) => dates[d] ?? new Date(year, 0, d + 1),
+  month = (d) => date(d).getMonth();
+function formatter(options) {
+  const format = new Intl.DateTimeFormat("ru", options);
+  const cache = new Map();
+  return (d) => {
+    if (!cache.has(d)) cache.set(d, format.format(date(d)));
+    return cache.get(d);
+  };
+}
+const shortDate = formatter({ day: "numeric", month: "short" });
+const fmt = (d) =>
+  shortDate(d) +
+  (date(d).getFullYear() === year ? "" : " " + date(d).getFullYear());
+const period = (p) =>
+  schoolPeriod(p)
+    ? fmt(p.a) + " — " + fmt(p.b)
+    : fmt(p.a) +
+      (p.a === p.b ? "" : " — " + fmt(p.b) + " · " + (p.b - p.a + 1) + " дн.");
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+function el(parent, cls, txt = "", tag = "div") {
+  const x = document.createElement(tag);
+  x.className = cls;
+  x.textContent = txt;
+  parent.append(x);
+  return x;
+}
+function place(x, i, n, w = 1) {
+  x.style.left = (i / n) * 100 + "%";
+  x.style.width = (w / n) * 100 + "%";
+  return x;
+}
+function action(root, name, fn) {
+  let x = el(root, "", name, "button");
+  x.onclick = fn;
+  return x;
+}
+function float(x, e) {
+  x.hidden = false;
+  x.style.left =
+    clamp(e.clientX + 10, 5, innerWidth - x.offsetWidth - 8) + "px";
+  x.style.top =
+    clamp(e.clientY + 18, 5, innerHeight - x.offsetHeight - 8) + "px";
+}
+const plural = new Intl.PluralRules("ru");
+function countText(n) {
+  return (
+    n +
+    " " +
+    ({ one: "событие", few: "события", many: "событий" }[plural.select(n)] ||
+      "событий")
+  );
+}
+const dayLabel = formatter({ weekday: "short", day: "numeric", month: "long" });
+function displayName(p) {
+  if (topic(p) !== 6 || !p.birthYear) return p.name;
+  const age = year - p.birthYear;
+  return (
+    p.name +
+    " · " +
+    age +
+    " " +
+    ({ one: "год", few: "года", many: "лет" }[plural.select(age)] || "лет")
+  );
+}
+export function clockLabel(p, d = p.a) {
+  return eventClock(
+    iso(p.weekdays?.length ? d : p.a),
+    p.time,
+    p.timeZone,
+    viewingCity(),
+    "ru",
+  );
+}
+function describe(p, tentative, d = p.a) {
+  const title =
+    /^\d+\?$/.test(p.name) && p.note?.includes("Рамазан-байрам")
+      ? "Рамазан-байрам"
+      : p.name === "15:00" && topic(p) === 1
+        ? "Занятия до 15:00"
+        : displayName(p);
+  const detail = [];
+  if (p.timeZone && p.time && title.includes(p.time))
+    detail.push(clockLabel(p, d));
+  if (tentative) detail.push("Под вопросом");
+  if (p.weekdays?.length) detail.push("Каждую неделю");
+  else if (p.a !== p.b && !schoolPeriod(p))
+    detail.push(fmt(p.a) + " — " + fmt(p.b));
+  else if (topic(p) === 6) detail.push("День рождения");
+  if (p.people?.length) detail.push(p.people.join(", "));
+  return [
+    (p.important ? "★ " : "") +
+      (p.time && p.name !== p.time && !title.includes(p.time)
+        ? clockLabel(p, d) + " · "
+        : "") +
+      title,
+    detail.join(" · "),
+  ];
+}
+
+export {
+  $,
+  icon,
+  order,
+  categories,
+  action,
+  el,
+  kinds,
+  palette,
+  family,
+  clamp,
+  form,
+  tip,
+  board,
+  scope,
+  months,
+  D,
+  date,
+  place,
+  year,
+  now,
+  segments,
+  fmt,
+  period,
+  displayName,
+  countText,
+  mobile,
+  dayLabel,
+  weekday,
+  describe,
+  float,
+  indexOfDate,
+  month,
+  iso,
+  input,
+  query,
+  currentYear,
+};
+
+const tripColors = [
+  palette[3],
+  ["#d5e4f6", "#315884", "#7499bf"],
+  ["#f4dccc", "#8b4529", "#cc8969"],
+  ["#ddead0", "#45642e", "#7fa856"],
+  ["#e5dff3", "#664891", "#997ec4"],
+];
+export function eventColors(p) {
+  if (topic(p) !== 3) return palette[topic(p)];
+  const hash = Array.from(p.name).reduce(
+    (n, c) => (n * 31 + c.codePointAt(0)) >>> 0,
+    0,
+  );
+  return tripColors[hash % tripColors.length];
+}
+export function mark(id) {
+  board.classList.toggle("highlight", id != null);
+  board
+    .querySelectorAll(".bar")
+    .forEach((x) => x.classList.toggle("marked", x.dataset.id === String(id)));
+}

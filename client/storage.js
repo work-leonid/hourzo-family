@@ -1,0 +1,291 @@
+import { changes } from "../shared/events.js";
+import {
+  D,
+  year,
+  $,
+  board,
+  form,
+  mobile,
+  query,
+  clamp,
+  now,
+} from "./common.js";
+let render, refreshPlans;
+import { state } from "./state.js";
+
+import { demo } from "../shared/local.js";
+const key = "family-sketch-" + year;
+let historyStack = [];
+const localFile = location.protocol === "file:",
+  api = (globalThis.planimo?.api ?? "/api/") + year;
+let revision = 0,
+  pending = Promise.resolve(),
+  failed = false,
+  waiting = 0;
+function warn(message) {
+  const box = $("#notice");
+  box.textContent = message;
+  box.hidden = false;
+}
+function fail(message) {
+  failed = true;
+  board.inert = true;
+  $("header").inert = true;
+  form.hidden = true;
+  warn(message);
+}
+function identify(list) {
+  for (const p of list) p.id ??= crypto.randomUUID();
+}
+let saved = [];
+function save(before) {
+  identify(state.plans);
+  refreshPlans(before);
+  if (localFile) {
+    try {
+      localStorage.setItem(key, JSON.stringify(state.plans));
+    } catch {
+      warn("Не удалось сохранить изменения в браузере.");
+    }
+    return;
+  }
+  enqueue(state.plans);
+}
+function enqueue(snapshot) {
+  waiting++;
+  pending = pending
+    .then(async () => {
+      if (failed) return;
+      const patch = changes(saved, snapshot);
+      if (!patch.upsert.length && !patch.remove.length) return;
+      const res = await fetch(api, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ format: 3, revision, ...patch }),
+      });
+      if (res.status === 409)
+        return recover(
+          "Календарь изменился в другой вкладке. Твои правки остались здесь.",
+        );
+      if (!res.ok) throw Error();
+      revision = (await res.json()).revision;
+      saved = snapshot;
+    })
+    .catch(() =>
+      recover("Правки ещё не сохранены. Проверь соединение с календарём."),
+    )
+    .finally(() => waiting--);
+}
+function recover(message) {
+  fail(message);
+  const box = $("#notice");
+  const retry = document.createElement("button");
+  retry.textContent = "Повторить";
+  retry.onclick = async () => {
+    retry.disabled = true;
+    try {
+      const res = await fetch(api);
+      if (!res.ok) throw Error();
+      const remote = await res.json();
+      const local = changes(saved, state.plans);
+      const incoming = changes(saved, remote.plans);
+      const touched = new Set([
+        ...incoming.remove,
+        ...incoming.upsert.map((p) => p.id),
+      ]);
+      const updates = new Map(local.upsert.map((p) => [p.id, p]));
+      const removed = new Set(local.remove);
+      const conflicts = [...updates.keys(), ...removed].filter((id) =>
+        touched.has(id),
+      );
+      if (conflicts.length) {
+        const names = conflicts.map(
+          (id) => (updates.get(id) || saved.find((p) => p.id === id)).name,
+        );
+        if (
+          !confirm(
+            "Изменены с двух сторон — " +
+              names.join(", ") +
+              ". Сохранить твою версию этих событий?",
+          )
+        )
+          return;
+      }
+      const merged = [];
+      for (const p of remote.plans) {
+        if (!removed.has(p.id)) merged.push(updates.get(p.id) ?? p);
+        updates.delete(p.id);
+      }
+      state.plans = merged.concat([...updates.values()]);
+      revision = remote.revision;
+      saved = remote.plans;
+      historyStack = [];
+      failed = board.inert = $("header").inert = false;
+      box.hidden = true;
+      render();
+      enqueue(state.plans);
+    } catch {
+      retry.textContent = "Попробовать ещё раз";
+    } finally {
+      retry.disabled = false;
+    }
+  };
+  const reload = document.createElement("button");
+  reload.textContent = "Отменить мои правки";
+  reload.onclick = () => {
+    if (
+      confirm("Отменить несохранённые правки и загрузить календарь заново?")
+    ) {
+      failed = false;
+      location.reload();
+    }
+  };
+  box.append(" ", retry, " ", reload);
+}
+window.onbeforeunload = (e) => {
+  if (waiting || (failed && state.plans !== saved)) {
+    e.preventDefault();
+    e.returnValue = true;
+  }
+};
+async function init(familyButtons) {
+  $("#birth").max = year;
+  if (mobile.matches || query.has("month")) {
+    state.focus = true;
+    state.count = 1;
+    state.start = clamp(
+      Number(
+        query.get("month") ?? (year === now.getFullYear() ? now.getMonth() : 0),
+      ) || 0,
+      0,
+      11,
+    );
+  }
+  familyButtons($("#people"), state.who, true);
+
+  if (localFile) {
+    try {
+      state.plans = JSON.parse(localStorage.getItem(key)) || demo(D);
+    } catch {}
+    warn("Копия в браузере. Для работы с SQLite открой «Наш год.command».");
+    identify(state.plans);
+    render();
+    return;
+  }
+  $("header").inert = true;
+  try {
+    const res = await fetch(api);
+    if (!res.ok) throw Error();
+    const data = await res.json();
+    revision = data.revision;
+    if (data.format !== 3) throw Error();
+    state.plans = saved = data.plans;
+    render();
+    if (
+      mobile.matches &&
+      year === now.getFullYear() &&
+      (!query.has("month") || +query.get("month") === now.getMonth())
+    )
+      $("#mobileDays .today")?.scrollIntoView({ block: "center" });
+    if (
+      !mobile.matches &&
+      year === now.getFullYear() &&
+      Number(query.get("month")) === now.getMonth() &&
+      query.has("month")
+    )
+      $("#board .today")?.scrollIntoView({ block: "center", inline: "center" });
+    $("header").inert = false;
+  } catch {
+    fail("Не удалось открыть календарь. Проверь сервер и обнови страницу.");
+  }
+}
+function commit(next) {
+  if (globalThis.planimo?.viewer) return render();
+  const before = state.plans;
+  historyStack.push(before);
+  if (historyStack.length > 100) historyStack.shift();
+  state.plans = next;
+  save(before);
+}
+$("#undo").onclick = () => {
+  if (historyStack.length) {
+    const before = state.plans;
+    state.plans = historyStack.pop();
+    save(before);
+  }
+};
+
+function startApp(views) {
+  ({ render, refreshPlans } = views);
+  init(views.familyButtons).then(() => {
+    if (localFile) return;
+    const ready = () =>
+      !failed &&
+      !waiting &&
+      !$("#panel").open &&
+      !state.drag &&
+      !state.pinned &&
+      form.hidden &&
+      !document.hidden;
+    async function sync() {
+      if (!ready()) return;
+      try {
+        const res = await fetch(api, {
+          headers: { "If-None-Match": '"' + revision + '"' },
+        });
+        if (globalThis.planimo && [401, 403].includes(res.status))
+          return location.reload();
+        if (!res.ok) return;
+        const data = await res.json();
+        if (ready() && data.revision > revision) {
+          state.plans = saved = data.plans;
+          revision = data.revision;
+          historyStack = [];
+          render();
+        }
+      } catch {}
+    }
+    if (globalThis.planimo) {
+      let live,
+        dirty = false,
+        refresh = false;
+      function flush() {
+        if (!ready()) return;
+        if (refresh) return location.reload();
+        if (dirty) {
+          dirty = false;
+          sync();
+        }
+      }
+      function connect() {
+        live = new WebSocket(globalThis.planimo.api + "live");
+        live.onopen = () => {
+          dirty = true;
+          flush();
+        };
+        live.onmessage = (event) => {
+          if (event.data === "access") {
+            live.onclose = null;
+            window.onbeforeunload = null;
+            document.body.replaceChildren();
+            return location.reload();
+          }
+          if (event.data === "refresh") refresh = true;
+          dirty = true;
+          flush();
+        };
+        live.onclose = (event) => {
+          if (event.code === 4003) return location.reload();
+          setTimeout(connect, 5000);
+        };
+      }
+      connect();
+      setInterval(flush, 400);
+      setInterval(sync, 60000);
+      document.addEventListener("visibilitychange", sync);
+    } else setInterval(sync, 3500);
+    window.addEventListener("focus", sync);
+  });
+}
+
+export { revision, startApp, commit, historyStack, waiting, pending, failed };

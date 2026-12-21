@@ -1,0 +1,34 @@
+{
+  "name": "planimo",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test",
+    "test:browser": "node tests/browser.mjs",
+    "offline": "node scripts/offline.mjs",
+    "cloud:db": "wrangler d1 migrations apply planimo-accounts --local",
+    "cloud:dev": "npm run build && node scripts/planimo.mjs local",
+    "build": "node scripts/build.mjs",
+    "check": "wrangler types && tsc --noEmit && tsc -p apps/web",
+    "cloud:preview": "npm run build && node scripts/planimo.mjs preview",
+    "cloud:deploy": "npm run build && npm run check && node scripts/planimo.mjs deploy",
+    "test:cloud": "npm run build && node scripts/test-cloud.mjs cloud invitations cloud-browser",
+    "test:migration": "npm run build && node scripts/test-cloud.mjs cloud-migration"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.1",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.176.0",
+    "ws": "^8.23.4"
+  },
+  "dependencies": {
+    "better-auth": "^1.7.31"
+  }
+}
