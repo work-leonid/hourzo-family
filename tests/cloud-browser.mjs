@@ -50,6 +50,8 @@ try {
   assert.equal(await a.locator("dialog[open]").count(), 0);
   await a.locator(".profile").click();
   await a.getByRole("dialog").waitFor();
+  const x = await a.locator(".settings .close").boundingBox();
+  assert.equal(x.width, x.height);
   await a.screenshot({ path: "test-results/settings.png" });
   await a.keyboard.press("Escape");
   await a.getByRole("dialog").waitFor({ state: "hidden" });

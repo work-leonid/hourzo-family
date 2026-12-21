@@ -331,7 +331,8 @@ function settings(me: Me, f: Family, details: Details) {
   node("h1", identity, f.name);
   node("small", identity, me.email);
   const close = button(top, "", closeSettings, "close");
-  close.innerHTML='<svg width="18" height="18" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8"><path d="M5 5l10 10M15 5L5 15"/></svg>';
+  close.innerHTML =
+    '<svg width="18" height="18" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8"><path d="M5 5l10 10M15 5L5 15"/></svg>';
   close.setAttribute(
     "aria-label",
     t("Back to calendar", "Вернуться в календарь"),
@@ -682,7 +683,15 @@ function settings(me: Me, f: Family, details: Details) {
   if (owner) {
     const link = node("a", tools, t("Download data", "Скачать данные"));
     link.href = "/api" + api + "/export";
-    link.download = "planimo.json";
+    link.download = "hourzo.json";
+    node(
+      "small",
+      tools,
+      t(
+        "The downloaded file includes readable plans and history. Keep it private.",
+        "В файле будут планы и история без шифрования. Храните его в защищённом месте.",
+      ),
+    );
   }
   const scope = select(tools, t("Key permissions", "Права ключа"), {
     read: t("Read", "Чтение"),

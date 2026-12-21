@@ -1,4 +1,4 @@
-import {vault,calendarCodec,protectExisting} from "./privacy.js";
+import { vault, calendarCodec, protectExisting } from "./privacy.js";
 import { DurableObject } from "cloudflare:workers";
 import { repository } from "../../packages/database/calendar.js";
 import { validPatch } from "../../server/validate.mjs";
@@ -25,21 +25,24 @@ export class FamilyCalendar extends DurableObject<Env> {
     CREATE TABLE IF NOT EXISTS history_start(singleton INTEGER PRIMARY KEY,created TEXT);
     INSERT OR IGNORE INTO history_start VALUES(1,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
     `);
-    const box = vault(env.CALENDAR_KEY,"calendar/"+ctx.id.toString());
+    const box = vault(env.CALENDAR_KEY, "calendar/" + ctx.id.toString());
     this.codec = calendarCodec(box);
-    ctx.storage.transactionSync(()=>protectExisting(sql,box,this.codec));
-    this.calendar = repository({
-      exec: (query: string) => sql.exec(query),
-      prepare(query: string) {
-        const run = (...args: SqlStorageValue[]) => sql.exec(query, ...args);
-        return {
-          run,
-          get: (...args: SqlStorageValue[]) => run(...args).toArray()[0],
-          all: (...args: SqlStorageValue[]) => run(...args).toArray(),
-          iterate: run,
-        };
+    ctx.storage.transactionSync(() => protectExisting(sql, box, this.codec));
+    this.calendar = repository(
+      {
+        exec: (query: string) => sql.exec(query),
+        prepare(query: string) {
+          const run = (...args: SqlStorageValue[]) => sql.exec(query, ...args);
+          return {
+            run,
+            get: (...args: SqlStorageValue[]) => run(...args).toArray()[0],
+            all: (...args: SqlStorageValue[]) => run(...args).toArray(),
+            iterate: run,
+          };
+        },
       },
-    },this.codec);
+      this.codec,
+    );
   }
   notify(message: string) {
     for (const ws of this.ctx.getWebSockets()) {
@@ -101,7 +104,12 @@ export class FamilyCalendar extends DurableObject<Env> {
     }
     if (pathname === "/export") {
       const rows = (table: string) =>
-        this.ctx.storage.sql.exec("SELECT * FROM " + table).toArray().map(row=>table==="history_start"?row:this.codec.decode(table,row));
+        this.ctx.storage.sql
+          .exec("SELECT * FROM " + table)
+          .toArray()
+          .map((row) =>
+            table === "history_start" ? row : this.codec.decode(table, row),
+          );
       return json({
         version: 1,
         plans: rows("plans"),

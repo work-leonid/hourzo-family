@@ -1813,5 +1813,17 @@ details.change[open] > summary::before {
   color: #50665a;
 }
 
-.season-icon {font-size: 14px; margin-right:6px; vertical-align:1px;}
-@media (max-width:1050px){.label:has(.season-icon){padding-left:6px; padding-right:0;}.season-icon{margin-right:3px;}}
+.season-icon {
+  font-size: 14px;
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+@media (max-width: 1050px) {
+  .label:has(.season-icon) {
+    padding-left: 6px;
+    padding-right: 0;
+  }
+  .season-icon {
+    margin-right: 3px;
+  }
+}

@@ -129,11 +129,16 @@ function render() {
     const root = el(board, "row" + (axis ? " axis" : ""));
     if (axis || wide) el(root, "");
     else {
-      const heading=action(root,label,()=>jump(m,end-m));
-      heading.className="label";
-      if(state.view) {
-        const symbol=el(heading,"season-icon",({0:"❄️",2:"🌱",5:"☀️",8:"🍂",11:"❄️"})[m],"span");
-        symbol.setAttribute("aria-hidden","true");
+      const heading = action(root, label, () => jump(m, end - m));
+      heading.className = "label";
+      if (state.view) {
+        const symbol = el(
+          heading,
+          "season-icon",
+          { 0: "❄️", 2: "🌱", 5: "☀️", 8: "🍂", 11: "❄️" }[m],
+          "span",
+        );
+        symbol.setAttribute("aria-hidden", "true");
         heading.prepend(symbol);
       }
     }
@@ -247,9 +252,9 @@ function refreshPlans(before) {
   paint(state.plans, dirty);
 }
 const plural = new Intl.PluralRules("ru");
-const today = D(now.getMonth(), now.getDate());
+const today = () => D(now.getMonth(), now.getDate());
 const past = (d) =>
-  year < now.getFullYear() || (year === now.getFullYear() && d < today);
+  year < now.getFullYear() || (year === now.getFullYear() && d < today());
 function ghost(p) {
   return (
     state.compare !== null &&
@@ -607,7 +612,7 @@ function renderMobile(free) {
     row.dataset.day = d;
     if (free.has(d)) row.classList.add("available");
     if (past(d)) row.classList.add("past");
-    const isToday = year === now.getFullYear() && d === today;
+    const isToday = year === now.getFullYear() && d === today();
     el(
       row,
       "",

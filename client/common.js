@@ -9,12 +9,21 @@ const $ = (s) => document.querySelector(s),
 
 const query = new URLSearchParams(location.search);
 import { displayZone, eventClock } from "../shared/clock.js";
-export const viewingCity = () => displayZone(globalThis.planimo?.prefs.zone);
-const zone = viewingCity();
-const today = zone
-  ? new Intl.DateTimeFormat("sv-SE", { timeZone: zone }).format(new Date())
-  : null;
-const now = today ? new Date(today + "T12:00:00") : new Date();
+let zone = displayZone(globalThis.planimo?.prefs.zone);
+export const viewingCity = () => zone;
+const now = new Date();
+export function refreshClock() {
+  const next = displayZone(globalThis.planimo?.prefs.zone);
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: next }).format(
+    new Date(),
+  );
+  const time = Date.parse(today + "T12:00:00");
+  const changed = zone !== next || now.getTime() !== time;
+  zone = next;
+  now.setTime(time);
+  return changed;
+}
+refreshClock();
 const currentYear = now.getFullYear();
 const year = /^20[0-9]{2}$/.test(query.get("year"))
   ? +query.get("year")

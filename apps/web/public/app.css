@@ -463,29 +463,48 @@ header .brand .profile:hover {
   content: "−";
 }
 .settings .settings-top button.close {
-  display:grid;
-  place-items:center;
-  width:36px;
-  min-width:36px;
-  height:36px;
-  min-height:36px;
-  flex:0 0 36px;
-  margin:0;
-  padding:0;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  flex: 0 0 36px;
+  margin: 0;
+  padding: 0;
 }
-.settings .settings-top {align-items:flex-start;}
-.settings .columns {align-items:start}
+.settings .settings-top {
+  align-items: flex-start;
+}
+.settings .columns {
+  align-items: start;
+}
 .settings .columns section + section {
-  background:#f7f8f5;
-  border-radius:14px;
-  padding:16px;
+  background: #f7f8f5;
+  border-radius: 14px;
+  padding: 16px;
 }
-.settings .columns section + section select {background-color:white;border-color:#e0e5df;}
-.settings .columns section + section label {margin:8px 0;}
-.settings .columns section + section small {font-size:12px;}
-.settings .columns section + section .row label {margin:0;}
-.settings [role=status]:empty {display:none;}
-@media (max-width:700px) {
-  .settings .columns {gap:12px}
-  .settings .columns section + section {padding:12px}
+.settings .columns section + section select {
+  background-color: white;
+  border-color: #e0e5df;
+}
+.settings .columns section + section label {
+  margin: 8px 0;
+}
+.settings .columns section + section small {
+  font-size: 12px;
+}
+.settings .columns section + section .row label {
+  margin: 0;
+}
+.settings [role="status"]:empty {
+  display: none;
+}
+@media (max-width: 700px) {
+  .settings .columns {
+    gap: 12px;
+  }
+  .settings .columns section + section {
+    padding: 12px;
+  }
 }

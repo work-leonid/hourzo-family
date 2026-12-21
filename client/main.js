@@ -1,6 +1,7 @@
 import {
   year,
   currentYear,
+  refreshClock,
   mobile,
   $,
   now,
@@ -131,6 +132,20 @@ $("#print").onclick = () => {
   window.print();
 };
 
+function resumeClock() {
+  if (
+    document.hidden ||
+    !form.hidden ||
+    state.drag ||
+    $("#panel").open ||
+    document.querySelector("header").inert
+  )
+    return;
+  if (refreshClock()) render();
+}
+window.addEventListener("focus", resumeClock);
+document.addEventListener("visibilitychange", resumeClock);
+setInterval(resumeClock, 60000);
 setupPlanning();
 onFilterChange((full) => (full ? render() : paint(state.plans)));
 startApp({ render, refreshPlans, familyButtons });

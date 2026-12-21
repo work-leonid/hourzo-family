@@ -1,4 +1,5 @@
-import {directory,type NameRow} from "./names";
+import { vault } from "./privacy.js";
+import { directory, type NameRow } from "./names";
 import { familyFiles } from "./files";
 import { authentication, isLocal } from "../../packages/auth";
 export { FamilyCalendar } from "./calendar";
@@ -74,7 +75,11 @@ async function route(req: Request, env: Env) {
     if (method !== "GET" && method !== "HEAD") return reject(405);
     return asset(path === "/" ? "/index.html" : path);
   }
-  if (!/^[a-f0-9]{64}$/.test(env.CALENDAR_KEY) || !env.BETTER_AUTH_SECRET || env.BETTER_AUTH_SECRET.length < 32)
+  if (
+    !/^[a-f0-9]{64}$/.test(env.CALENDAR_KEY) ||
+    !env.BETTER_AUTH_SECRET ||
+    env.BETTER_AUTH_SECRET.length < 32
+  )
     return reject(503);
   if (path === "/api/providers")
     return json({
@@ -160,18 +165,40 @@ async function route(req: Request, env: Env) {
       await sql(
         "SELECT f.*,m.role FROM membership m JOIN family f ON m.familyId=f.id WHERE userId=? ORDER BY f.rowid",
         uid,
-      ).all<NameRow & {role:string}>()
+      ).all<NameRow & { role: string }>()
     ).results;
     const prefs = await sql(
       "SELECT value FROM preference WHERE userId=?",
       uid,
     ).first<string>("value");
+    const box = vault(env.CALENDAR_KEY, "account/" + uid);
+    let settings = {};
+    if (prefs) {
+      if (prefs.startsWith("v1.")) settings = box.open("preferences", prefs);
+      else {
+        settings = JSON.parse(prefs);
+        const sealed = box.seal("preferences", settings);
+        box.open("preferences", sealed);
+        await sql(
+          "UPDATE preference SET value=? WHERE userId=? AND value=?",
+          sealed,
+          uid,
+          prefs,
+        ).run();
+      }
+    }
     return json({
       id: uid,
       email: user!.email,
       name: user!.name,
-      families:await Promise.all(families.map(async f=>({id:f.id,role:f.role,name:await directory(env,f.id).familyName(f)}))),
-      prefs: prefs ? JSON.parse(prefs) : {},
+      families: await Promise.all(
+        families.map(async (f) => ({
+          id: f.id,
+          role: f.role,
+          name: await directory(env, f.id).familyName(f),
+        })),
+      ),
+      prefs: settings,
     });
   }
   if (path === "/api/preferences" && post) {
@@ -191,7 +218,12 @@ async function route(req: Request, env: Env) {
     await sql(
       "INSERT OR REPLACE INTO preference VALUES(?,?)",
       uid,
-      JSON.stringify({ lang, zone, firstDay, view }),
+      vault(env.CALENDAR_KEY, "account/" + uid).seal("preferences", {
+        lang,
+        zone,
+        firstDay,
+        view,
+      }),
     ).run();
     return json({});
   }
@@ -213,7 +245,7 @@ async function route(req: Request, env: Env) {
       ).first<number>("n"))! >= 10
     )
       return reject(429);
-    const names = directory(env,fid);
+    const names = directory(env, fid);
     await env.DB.batch([
       names.insertFamily(name),
       sql("INSERT INTO membership VALUES(?,?,'owner')", fid, uid),
@@ -261,7 +293,7 @@ async function route(req: Request, env: Env) {
   const calendar = env.CALENDARS.getByName(id);
   const call = (op: string, init?: RequestInit) =>
     calendar.fetch("https://calendar.internal" + op, init);
-  const {people,insertPerson,familyName} = directory(env,id);
+  const { people, insertPerson, familyName } = directory(env, id);
   if (action.startsWith("/files"))
     return env.FILES
       ? familyFiles(req, env.FILES, id, action, write)
@@ -289,7 +321,12 @@ async function route(req: Request, env: Env) {
     return json({
       ...exported,
       people: await people(),
-      family:await familyName((await sql("SELECT id,name,sealed FROM family WHERE id=?",id).first<NameRow>())!),
+      family: await familyName(
+        (await sql(
+          "SELECT id,name,sealed FROM family WHERE id=?",
+          id,
+        ).first<NameRow>())!,
+      ),
     });
   }
   if (
@@ -309,7 +346,7 @@ async function route(req: Request, env: Env) {
   if (action === "/people" && admin && post) {
     const { name } = await data();
     if (!label(name) || (await people()).length >= 20) return reject(400);
-    const result=await insertPerson(name).run();
+    const result = await insertPerson(name).run();
     if (!result.meta.changes) return reject(409);
     return call("/refresh");
   }
@@ -432,7 +469,8 @@ export default {
         "camera=(), microphone=(), geolocation=()",
       );
       out.headers.set("Cache-Control", "private, no-store");
-      if (req.url.startsWith("https://")) out.headers.set("Strict-Transport-Security","max-age=31536000");
+      if (req.url.startsWith("https://"))
+        out.headers.set("Strict-Transport-Security", "max-age=31536000");
       out.headers.set("X-Content-Type-Options", "nosniff");
       out.headers.set("Referrer-Policy", "no-referrer");
       out.headers.set(

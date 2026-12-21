@@ -135,6 +135,7 @@ try {
   assert.ok((await north.boundingBox()).height >= 32);
   await page.getByText("Сезоны", { exact: true }).click();
   assert.equal(await page.locator(".row").count(), 5);
+  assert.equal(await page.locator(".label .season-icon").count(), 5);
   await page.getByText("Плакат", { exact: true }).click();
   await page.click("#overview");
   await page.click("#filter");

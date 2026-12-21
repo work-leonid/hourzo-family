@@ -19,7 +19,12 @@ if (mode === "local") {
       "BETTER_AUTH_SECRET=" + randomBytes(40).toString("hex") + "\n",
       { flag: "wx", mode: 0o600 },
     );
-  if(!/^CALENDAR_KEY=/m.test(readFileSync(".dev.vars","utf8"))) writeFileSync(".dev.vars","\nCALENDAR_KEY="+randomBytes(32).toString("hex")+"\n",{flag:"a"});
+  if (!/^CALENDAR_KEY=/m.test(readFileSync(".dev.vars", "utf8")))
+    writeFileSync(
+      ".dev.vars",
+      "\nCALENDAR_KEY=" + randomBytes(32).toString("hex") + "\n",
+      { flag: "a" },
+    );
   run("d1", "migrations", "apply", "planimo-accounts", "--local");
   run("dev", "--local", "--ip", "127.0.0.1", "--port", "8787");
 } else {
@@ -66,13 +71,19 @@ if (mode === "local") {
     const secrets = ".env.production.json";
     const keys = JSON.parse(readFileSync(secrets, "utf8"));
     assert.ok(
-      /^[a-f0-9]{64}$/.test(keys.CALENDAR_KEY) && keys.BETTER_AUTH_SECRET?.length >= 32 &&
+      /^[a-f0-9]{64}$/.test(keys.CALENDAR_KEY) &&
+        keys.BETTER_AUTH_SECRET?.length >= 32 &&
         (mode === "stage" || (keys.GOOGLE_ID && keys.GOOGLE_SECRET)),
       "Configure production Google authentication",
     );
     assert.ok(
       Object.keys(keys).every((k) =>
-        ["CALENDAR_KEY","BETTER_AUTH_SECRET", "GOOGLE_ID", "GOOGLE_SECRET"].includes(k),
+        [
+          "CALENDAR_KEY",
+          "BETTER_AUTH_SECRET",
+          "GOOGLE_ID",
+          "GOOGLE_SECRET",
+        ].includes(k),
       ),
       "Unexpected deployment secrets",
     );

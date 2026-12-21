@@ -3,8 +3,8 @@ import { annualFor, day, iso, yearLength } from "../../shared/dates.js";
 
 // SQLite operations shared by the local server and a single family's Durable Object.
 // The caller must wrap write() in a transaction and roll back on false.
-const plain = {encode:(_,row)=>row,decode:(_,row)=>row};
-export function repository(db, codec=plain) {
+const plain = { encode: (_, row) => row, decode: (_, row) => row };
+export function repository(db, codec = plain) {
   // Shared revision protects annual records across years.
   const revision = db.prepare("SELECT revision FROM calendars WHERE year=2027");
   function decode(p, y) {
@@ -29,11 +29,11 @@ export function repository(db, codec=plain) {
         "SELECT * FROM plans WHERE end_date>=? AND start_date<=? ORDER BY year,position",
       )
       .all(y + "-01-01", y + "-12-31")
-      .map((p) => decode(codec.decode("plans",p), y));
+      .map((p) => decode(codec.decode("plans", p), y));
     const annual = db
       .prepare("SELECT id,value FROM annual ORDER BY rowid")
       .all()
-      .map((r)=>codec.decode("annual",r))
+      .map((r) => codec.decode("annual", r))
       .map((r) => ({ ...JSON.parse(r.value), id: r.id }))
       .filter((p) => !p.birthYear || p.birthYear <= y)
       .map((p) => annualFor(y, p));
@@ -59,8 +59,8 @@ export function repository(db, codec=plain) {
     const updates = new Map(upsert.map((p) => [p.id, p]));
     for (const id of [...remove, ...updates.keys()]) {
       const p = updates.get(id),
-        plan = codec.decode("plans",findPlan.get(id)),
-        annual = codec.decode("annual",findAnnual.get(id));
+        plan = codec.decode("plans", findPlan.get(id)),
+        annual = codec.decode("annual", findAnnual.get(id));
       const previous = annual && JSON.parse(annual.value);
       if (
         (plan &&
@@ -103,17 +103,54 @@ export function repository(db, codec=plain) {
         )
           anniversary = "02-29";
         const { id: omit, ...fields } = p;
-        saveAnnual.run(id, codec.encode("annual",{id,value:JSON.stringify({ ...fields, anniversary })}).value);
+        saveAnnual.run(
+          id,
+          codec.encode("annual", {
+            id,
+            value: JSON.stringify({ ...fields, anniversary }),
+          }).value,
+        );
         change.after = { ...p, anniversary };
       } else {
-        const row = {id,title:name,start_date:iso(y,a),end_date:iso(y,b),kind,color:c,trip:+!!trip,linked:0,note:note??"",category:category??null,weekdays:JSON.stringify(weekdays||[]),meta:JSON.stringify(meta)};
-        const stored=codec.encode("plans",row);
-        savePlan.run(y,y,id,stored.title,stored.start_date,stored.end_date,stored.kind,stored.color,stored.trip,stored.note,stored.category,stored.weekdays,stored.meta);
-        change.after=decode(row,y);
+        const row = {
+          id,
+          title: name,
+          start_date: iso(y, a),
+          end_date: iso(y, b),
+          kind,
+          color: c,
+          trip: +!!trip,
+          linked: 0,
+          note: note ?? "",
+          category: category ?? null,
+          weekdays: JSON.stringify(weekdays || []),
+          meta: JSON.stringify(meta),
+        };
+        const stored = codec.encode("plans", row);
+        savePlan.run(
+          y,
+          y,
+          id,
+          stored.title,
+          stored.start_date,
+          stored.end_date,
+          stored.kind,
+          stored.color,
+          stored.trip,
+          stored.note,
+          stored.category,
+          stored.weekdays,
+          stored.meta,
+        );
+        change.after = decode(row, y);
       }
     }
     db.exec("UPDATE calendars SET revision=revision+1 WHERE year=2027");
-    const log=codec.encode("history",{revision:revision.get().revision,items:JSON.stringify(items),actor});
+    const log = codec.encode("history", {
+      revision: revision.get().revision,
+      items: JSON.stringify(items),
+      actor,
+    });
     db.prepare(
       actor
         ? "INSERT INTO history(revision,year,created,items,actor) VALUES(?,?,?,?,?)"
@@ -132,7 +169,7 @@ export function repository(db, codec=plain) {
     for (const row of db
       .prepare("SELECT * FROM history WHERE revision<? ORDER BY revision DESC")
       .iterate(before)) {
-      const entry = historyEntry(codec.decode("history",row), y);
+      const entry = historyEntry(codec.decode("history", row), y);
       if (entry.items.length) entries.push(entry);
       if (entries.length >= limit) break;
     }
