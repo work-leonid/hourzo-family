@@ -118,15 +118,20 @@ export function setTaskDone(model, item, done, index = workspaceIndex([], model)
 }
 
 export async function openPlanner(store, lang, page = null) {
-  const { locked, mine, doc } = await store.load();
+  const cached = page && store.cachedPlanner?.();
+  const { locked, mine, doc } = cached || await store.load();
   if (locked) throw Error("Locked");
   let calendar = doc;
   let previous = mine.planner;
-  let model = workspace(structuredClone(previous));
-  attachProjectPayments(model);
-  model.focus ??= {};
-  model.notes ??= {};
-  model.reflections ??= {};
+  function editablePlanner(source) {
+    const copy = workspace(structuredClone(source));
+    attachProjectPayments(copy);
+    copy.focus ??= {};
+    copy.notes ??= {};
+    copy.reflections ??= {};
+    return copy;
+  }
+  let model = editablePlanner(previous);
   let historyLimit = 14,
     futureLimit = 14,
     historyObserver,
@@ -566,6 +571,29 @@ export async function openPlanner(store, lang, page = null) {
     mode = "stream";
     go(date);
   }
+  function feedPeriods(parent) {
+    const ranges = add(parent, "div", null, "switches horizons feedPeriods");
+    ranges.setAttribute("role", "group");
+    ranges.setAttribute("aria-label", t("Период ленты", "Feed period"));
+    for (const [size, name] of [
+      ...(page ? [[0, t("Дни", "Days")]] : []),
+      [1, t("Месяц", "Month")],
+      [6, t("Полгода", "6 months")],
+      [12, t("Год", "Year")],
+    ]) {
+      const active = mode === "review" ? size === reviewSize : size === 0;
+      const b = button(ranges, name, () => {
+        if (active) return;
+        if (mode !== "review") reviewDate = selected;
+        mode = size ? "review" : "stream";
+        if (size) reviewSize = size;
+        focusedDay = returnToReview = false;
+        dialog.scrollTop = 0;
+        render();
+      });
+      b.setAttribute("aria-pressed", String(active));
+    }
+  }
   function review(parent) {
     const { start, until } = period(reviewDate, reviewSize);
     const today = localDate();
@@ -591,18 +619,7 @@ export async function openPlanner(store, lang, page = null) {
             }) +
             " – " +
             dateText(monthAt(until, -1), { month: "long", year: "numeric" });
-    const ranges = add(page ? quickBar : box, "div", null, "switches horizons");
-    for (const [size, name] of [
-      [1, t("Месяц", "Month")],
-      [6, t("Полгода", "6 months")],
-      [12, t("Год", "Year")],
-    ]) {
-      const b = button(ranges, name, () => {
-        reviewSize = size;
-        render();
-      });
-      b.setAttribute("aria-pressed", String(size === reviewSize));
-    }
+    if (!page) feedPeriods(box);
     const heading = add(box, "div", null, "reviewHeading");
     add(heading, "h2", periodTitle);
     const pager = add(heading, "div");
@@ -706,12 +723,32 @@ export async function openPlanner(store, lang, page = null) {
         }
       }
     }
-    const matches = rows.filter(
+    const filtered = rows.filter(r =>
+      (!reviewProject || r.project?.id === reviewProject || r.projects?.includes(reviewProject)) &&
+      (!reviewPerson || r.people?.includes(reviewPerson)));
+    if (page && filtered.length) {
+      const totals = add(box, "div", null, "feedTotals");
+      for (const [key, label, types] of [
+        ["done", t("Готово", "Done"), ["done"]],
+        ["task", t("В плане", "Planned"), ["task", "deadline"]],
+        ["event", t("События", "Events"), ["event"]],
+        ["notes", t("Записи", "Notes"), ["journal", "note", "reflection"]],
+      ]) {
+        const count = filtered.filter(row => types.includes(row.type)).length;
+        if (!count) continue;
+        const item = button(totals, "", () => {
+          reviewMode = reviewMode === key ? "all" : key;
+          render();
+        });
+        add(item, "strong", count);
+        add(item, "span", label);
+        item.setAttribute("aria-pressed", String(reviewMode === key));
+      }
+      if (!totals.childElementCount) totals.remove();
+      else filters.before(totals);
+    }
+    const matches = filtered.filter(
       (r) =>
-        (!reviewProject ||
-          r.project?.id === reviewProject ||
-          r.projects?.includes(reviewProject)) &&
-        (!reviewPerson || r.people?.includes(reviewPerson)) &&
         (reviewMode === "all" ||
           r.type === reviewMode ||
           (reviewMode === "notes" &&
@@ -801,9 +838,8 @@ export async function openPlanner(store, lang, page = null) {
         if (!group) continue;
         const section = add(block, "details", null, "reviewGroup");
         section.open =
-          reviewSize === 1
-            ? type !== "unfinished"
-            : reviewMode !== "all" && months.size === 1;
+          page ? reviewMode !== "all" || (reviewSize === 1 && type === "done")
+            : reviewSize === 1 ? type !== "unfinished" : reviewMode !== "all" && months.size === 1;
         const head = add(
           section,
           "summary",
@@ -2235,6 +2271,13 @@ export async function openPlanner(store, lang, page = null) {
     };
     line.onpointerup = line.onpointercancel = line.onpointerleave = stop;
   }
+  function assignProject(task, projectId) {
+    model.links = model.links.filter(
+      (link) => link.source !== task.id || link.kind !== "partOf",
+    );
+    if (projectId) model = connect(model, task.id, projectId, "partOf");
+    else if (!task.slot) task.slot = "later";
+  }
   function edit(task, anchor, point) {
     const menu = add(dialog, "dialog", null, "taskMenu");
     menu.setAttribute("aria-label", task.title);
@@ -2313,6 +2356,46 @@ export async function openPlanner(store, lang, page = null) {
       menu.close();
       anchor.closest(".task").openEditor();
     }
+    function chooseProject() {
+      page();
+      const field = add(menu, "input");
+      field.placeholder = t("Найти или создать проект", "Find or create a project");
+      field.setAttribute("aria-label", field.placeholder);
+      const list = add(menu, "div", null, "projectChoices");
+      function select(id) {
+        assignProject(task, id);
+        menu.close();
+        refresh();
+      }
+      function filter() {
+        list.replaceChildren();
+        const title = field.value.trim(), query = title.toLowerCase();
+        const matches = allProjects().filter(p => p.title.toLowerCase().includes(query));
+        for (const p of matches) {
+          const option = button(list, p.title, () => select(p.id));
+          option.setAttribute("aria-pressed", String(project?.id === p.id));
+        }
+        if (title && !matches.some(p => p.title.toLowerCase() === query))
+          button(list, t("Создать проект «", "Create project “") + title + t("»", "”"), () => {
+            const id = crypto.randomUUID();
+            model.items.push({ id, type: "project", title });
+            select(id);
+          });
+        if (project && !title) button(list, t("Убрать из проекта", "Remove from project"), () => select(""));
+        position();
+      }
+      field.oninput = filter;
+      field.onkeydown = e => {
+        if (!e.isComposing && e.key === "Enter" && field.value.trim()) {
+          e.preventDefault();
+          const options = list.querySelectorAll("button");
+          if (options.length === 1) options[0].click();
+        }
+      };
+      back();
+      filter();
+      field.focus({ preventScroll: true });
+    }
     const feed = anchor.classList.contains("feedTask");
     function quick() {
       page();
@@ -2322,6 +2405,7 @@ export async function openPlanner(store, lang, page = null) {
           anchor.querySelector(".openTask").click();
         });
         button(menu, t("Параметры задачи", "Task settings"), rename);
+        button(menu, project ? t("Сменить проект", "Change project") : t("Добавить в проект", "Add to project"), chooseProject);
         for (const [kind, label] of [
           ["clock", t("Время и срок", "Time and deadline")],
           ["people", t("Участники", "Participants")],
@@ -3169,7 +3253,7 @@ export async function openPlanner(store, lang, page = null) {
       .setAttribute("aria-expanded", String(showPersonal));
     dock.querySelector(".selfToggle").textContent = showPersonal
       ? t("Назад", "Back")
-      : t("О себе", "Reflections");
+      : page ? t("О себе", "Personal") : t("О себе", "Reflections");
     glyph(dock.querySelector(".selfToggle"), showPersonal ? "book" : "person");
     if (showPersonal) {
       const area = dock.querySelector(".thought");
@@ -3497,13 +3581,7 @@ export async function openPlanner(store, lang, page = null) {
       }
       Object.assign(task, options, { title });
       if (!edit) model.items.push(task);
-      else
-        model.links = model.links.filter(
-          (link) => link.source !== task.id || link.kind !== "partOf",
-        );
-      if (project.value)
-        model = connect(model, task.id, project.value, "partOf");
-      else if (!task.slot) task.slot = "later";
+      assignProject(task, project.value);
       if (edit) {
         drafts.delete(key);
         refresh();
@@ -3516,6 +3594,35 @@ export async function openPlanner(store, lang, page = null) {
           : target || date,
       );
     }
+    const expandDraft = page && !quick && !edit && roundAction(
+      tools, "fullPage", t("Развернуть запись", "Expand journal entry"), () => {
+        const sheet = add(dialog, "dialog", null, "noteFullscreen");
+        const top = add(sheet, "div", null, "noteTop");
+        const heading = dateText(date, { weekday:"long", day:"numeric", month:"long" });
+        sheet.setAttribute("aria-label", heading);
+        add(top, "strong", heading);
+        roundAction(top, "collapse", t("Свернуть", "Collapse"), () => sheet.close());
+        const done = roundAction(top, "confirm", t("Сохранить", "Save"), () => {
+          if (paragraph()) { restore(); submit(); }
+        });
+        const restore = () => {
+          if (!sheet.isConnected) return;
+          sheet.onclose = null;
+          sheet.close();
+          write.append(input);
+          sheet.remove();
+          sync();
+          input.focus({ preventScroll:true });
+        };
+        sheet.onclose = restore;
+        sheet.onkeydown = event => event.stopPropagation();
+        sheet.append(input);
+        sheet.showModal();
+        input.focus();
+        done.disabled = !paragraph();
+        sheet.oninput = () => { done.disabled = !paragraph(); };
+      });
+    if (expandDraft) tools.insertBefore(expandDraft, self);
     const save = roundAction(tools, "confirm", t("Сохранить", "Save"), submit);
     save.classList.add("record");
     const reflect = button(tools, "", () => {
@@ -3607,6 +3714,7 @@ export async function openPlanner(store, lang, page = null) {
       dock.classList.toggle("editing", writing);
       const extras =
         !currentProject && focusedDay && state.kind === "note" && !typing;
+      if (expandDraft) expandDraft.hidden = state.kind !== "note" || state.guided || personalOpen;
       reflect.hidden = !state.guided && !extras;
       self.hidden = !personalOpen && (!extras || state.guided);
       dismiss.hidden = state.guided;
@@ -3669,7 +3777,7 @@ export async function openPlanner(store, lang, page = null) {
       );
       reflect.textContent = state.guided
         ? t("Свернуть", "Collapse")
-        : t("Обдумать", "Reflect");
+        : page ? t("С вопросами", "Prompts") : t("Обдумать", "Reflect");
       reflect.setAttribute("aria-expanded", String(state.guided));
       if (!state.guided) glyph(reflect, "chat");
       save.title = state.guided
@@ -3749,6 +3857,13 @@ export async function openPlanner(store, lang, page = null) {
     input.oninput = sync;
     input.onkeydown = (e) => {
       if (e.isComposing) return;
+      const sheet = input.closest(".noteFullscreen");
+      if (sheet && e.key === "Escape") return;
+      if (sheet && e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        sheet.querySelector(".confirm").click();
+        return;
+      }
       if (state.kind === "note") continueList(e);
       if (e.key === "Escape") {
         e.preventDefault();
@@ -4835,11 +4950,12 @@ export async function openPlanner(store, lang, page = null) {
       }
     } else if (mode === "projects" || mode === "later") collectionEntry();
     else composer(quickBar, timeline ? selected : localDate(), null, true);
+    if ((timeline && !focusedDay) || mode === "review") feedPeriods(quickBar);
     const active = pageTabs.querySelector(".active")?.textContent;
     trigger(
       pageTabs,
       "quickMenu",
-      index.get(mode)?.type === "project" || (timeline && focusedDay) ? "" : active,
+      "",
       t("Разделы", "Sections") + " · " + active,
       "stream",
     );
@@ -4869,17 +4985,17 @@ export async function openPlanner(store, lang, page = null) {
       else if (left < start) scroll.scrollLeft -= start - left + margin;
     }
   }
-  function updateCalendar({ detail }) {
-    cache.set(detail.year, schedule(detail.year, detail.plans));
-    if (
-      !closeDocument &&
+  function canRefresh() {
+    return !closeDocument &&
       !drafts.size &&
       !root.querySelector(
         ".moneyEditor,.calendarEvent,.inlineTask,.editing:not(.quickTask),.writing,dialog[open]",
       ) &&
-      !root.activeElement?.matches("input,textarea,[contenteditable]")
-    )
-      render();
+      !root.activeElement?.matches("input,textarea,[contenteditable]");
+  }
+  function updateCalendar({ detail }) {
+    cache.set(detail.year, schedule(detail.year, detail.plans));
+    if (canRefresh()) render();
   }
   let feedSelection;
   function render() {
@@ -4902,11 +5018,14 @@ export async function openPlanner(store, lang, page = null) {
         ".pendingTasks, .currentDay, .upcoming .dayEntry",
       );
       if (!start) return;
-      const gap =
-        start.getBoundingClientRect().top -
-        quickBar.getBoundingClientRect().bottom -
-        8;
-      dialog.scrollTop += gap;
+      function alignDay() {
+        if (!start.isConnected) return;
+        const gap = start.getBoundingClientRect().top - quickBar.getBoundingClientRect().bottom - 8;
+        dialog.scrollTop += gap;
+      }
+      alignDay();
+      // Opening the side panel changes the available width after the first render.
+      if (!document.body.classList.contains("planner-split")) requestAnimationFrame(alignDay);
     }
   }
   function paintPlanner() {
@@ -4961,13 +5080,13 @@ export async function openPlanner(store, lang, page = null) {
       ["stream", t("Лента", "Feed")],
       ...(!page ? [["", t("Неделя", "Week")]] : []),
       ["projects", projects],
-      ["later", t("Дела", "Tasks")],
+      ["later", page ? t("Без даты", "Unscheduled") : t("Дела", "Tasks")],
     ]) {
       const b = button(
         tabs,
         key === "stream" && mode === "stream" && focusedDay
           ? returnToReview
-            ? t("К обзору", "Review")
+            ? page ? t("К итогам", "Back to summary") : t("К обзору", "Review")
             : t("Вся лента", "Full feed")
           : name,
         () => {
@@ -4986,7 +5105,7 @@ export async function openPlanner(store, lang, page = null) {
       );
       b.classList.toggle(
         "active",
-        key === mode || (key === "projects" && !!index.get(mode)),
+        key === mode || (page && key === "stream" && mode === "review") || (key === "projects" && !!index.get(mode)),
       );
     }
     button(tabs, t("Дневник", "Journal"), () => {
@@ -5007,15 +5126,14 @@ export async function openPlanner(store, lang, page = null) {
       );
     }
     const reviewing = mode === "review";
-    const reviewTab = button(tabs, t("Обзор", "Review"), () => {
+    if (!page) button(tabs, t("Обзор", "Review"), () => {
       if (!reviewing) reviewDate = selected;
       mode = "review";
       focusedDay = false;
       returnToReview = false;
       dialog.scrollTop = 0;
       render();
-    });
-    reviewTab.classList.toggle("active", reviewing);
+    }).classList.toggle("active", reviewing);
     dialog.classList.toggle("reviewing", reviewing);
     dialog.classList.toggle("reading", mode === "reader");
     const timeline = mode === "stream";
@@ -5283,6 +5401,7 @@ export async function openPlanner(store, lang, page = null) {
         if (!dialog.classList.contains("writing"))
           pageOffset = dialog.scrollTop;
         const wide = dialog.classList.toggle("writing");
+        if (page) host.toggleAttribute("data-writing", wide);
         if (timeline) textBlock.classList.toggle("expanded", wide);
         body.querySelector(".rail").inert = wide;
         for (const b of header.querySelectorAll("button:not(:last-child)"))
@@ -5335,7 +5454,7 @@ export async function openPlanner(store, lang, page = null) {
         const names = note
           ? index.related(note.id, "project").map((r) => r.item.title)
           : [];
-        const hint = t("Проекты дня", "Day projects");
+        const hint = page ? t("Люди и проекты", "People and projects") : t("Проекты дня", "Day projects");
         const link = button(
           editors,
           "",
@@ -5344,28 +5463,31 @@ export async function openPlanner(store, lang, page = null) {
         );
         link.setAttribute("aria-label", hint);
         link.className = names.length ? "linked" : "";
-        link.innerHTML =
-          '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7 .3l3-3a5 5 0 0 0-7-7L11 5M14 11a5 5 0 0 0-7-.3l-3 3a5 5 0 0 0 7 7l2-1.7"/></svg>';
+        link.classList.add("journalDetails");
+        glyph(link, "person");
+        if (page) link.append(t("Связи", "Details"));
+        link.setAttribute("aria-expanded", "false");
         links.ontoggle = () => {
+          link.setAttribute("aria-expanded", String(links.matches(":popover-open")));
           if (links.matches(":popover-open")) {
             const rect = link.getBoundingClientRect();
             links.style.left =
               Math.max(8, rect.right - links.offsetWidth) + "px";
-            links.style.top =
-              Math.max(
-                8,
-                Math.min(rect.bottom + 4, innerHeight - links.offsetHeight - 8),
-              ) + "px";
+            const below = rect.bottom + 6;
+            const above = rect.top - links.offsetHeight - 6;
+            links.style.top = Math.max(8, below + links.offsetHeight <= innerHeight - 8
+              ? below : above >= 8 ? above : innerHeight - links.offsetHeight - 8) + "px";
           }
         };
+        add(links, "small", t("Люди", "People"));
         const participants = peopleInput(links, note || {});
         participants.oninput = () => {
           ensureJournal().people = readPeople(participants.value);
           changed();
         };
-        add(links, "small", hint);
+        if (allProjects().length) add(links, "small", t("Проекты", "Projects"));
         const search = add(links, "input");
-        search.hidden = !allProjects().length;
+        search.hidden = allProjects().length < 6;
         search.placeholder = t("Найти проект", "Find project");
         search.oninput = () => {
           for (const b of links.querySelectorAll("button"))
@@ -5374,17 +5496,23 @@ export async function openPlanner(store, lang, page = null) {
               .includes(search.value.trim().toLowerCase());
         };
         for (const p of allProjects()) {
-          const linked =
+          let linked =
             note && index.related(note.id).some((r) => r.item.id === p.id);
-          button(links, (linked ? "✓ " : "") + p.title, () => {
+          const option = button(links, (linked ? "✓ " : "") + p.title, () => {
             const item = ensureJournal();
             if (linked)
               model.links = model.links.filter(
                 (l) => l.source !== item.id || l.target !== p.id,
               );
             else model = connect(model, item.id, p.id);
-            refresh();
+            index = workspaceIndex([], model);
+            changed();
+            option.setAttribute("aria-pressed", String(!linked));
+            option.textContent = (linked ? "" : "✓ ") + p.title;
+            linked = !linked;
+            link.classList.toggle("linked", !!index.related(item.id, "project").length);
           });
+          option.setAttribute("aria-pressed", String(!!linked));
         }
       }
     });
@@ -5448,6 +5576,26 @@ export async function openPlanner(store, lang, page = null) {
   dialog.focus({ preventScroll: true });
   render();
   window.addEventListener("beforeunload", unload);
+  if (cached) {
+    // Refresh in the background, without replacing edits made since opening.
+    store.load().then(fresh => {
+      if (lifetime.signal.aborted) return;
+      if (fresh.locked) return location.reload();
+      if (dirty || running || previous !== mine.planner || !canRefresh()) return;
+      if (JSON.stringify(previous) === JSON.stringify(fresh.mine.planner) &&
+          fresh.doc.revision <= calendar.revision) return;
+      previous = fresh.mine.planner;
+      model = editablePlanner(previous);
+      index = workspaceIndex([], model);
+      moveLegacyNotes();
+      calendar = fresh.doc;
+      cache.clear();
+      page.updateTasks?.(model);
+      render();
+    }).catch(error => {
+      if (!lifetime.signal.aborted && [401, 403].includes(error.status)) location.reload();
+    });
+  }
   return close;
 }
 const icons = {
@@ -5530,6 +5678,10 @@ dialog.taskMenu{position:fixed;inset:auto;margin:0;width:min(262px,94vw);height:
 .taskMenu small{padding:6px 10px;font-size:12px}
 .taskMenu .separate{margin-top:9px;position:relative}
 .taskMenu .separate::before{content:"";position:absolute;top:-5px;left:8px;right:8px;border-top:1px solid var(--line)}
+.taskMenu .projectChoices{display:grid;max-height:min(42dvh,300px);overflow:auto}
+.taskMenu .projectChoices button{text-align:left;overflow-wrap:anywhere}
+.taskMenu .projectChoices [aria-pressed=true]{color:var(--accent);background:var(--hover)}
+.taskMenu input:has(+.projectChoices){width:100%;min-width:0;box-sizing:border-box;padding:8px;font:14px/20px var(--ui);margin-bottom:4px;border:0;border-radius:8px;background:var(--hover);outline-offset:-2px}
 .taskMenu button:focus-visible{outline:1px solid var(--accent)}
 .single>header{display:none}
 .single>header:has(output:not(:empty)){display:block;min-height:0}
@@ -6304,8 +6456,8 @@ button:active:not(:disabled){opacity:.68}
 [role=region] .phraseHints mark{color:transparent;border-radius:4px;background:color-mix(in srgb,var(--accent) 10%,transparent)}
 [role=region] .quickTask .message{position:relative;background:transparent;white-space:pre-wrap;overflow-wrap:break-word}
 @media(hover:hover) and (pointer:fine){
- [role=region].streaming .dayContent:has(.dayAgenda:hover) .dayActions:not(:focus-within) button{opacity:0}
- [role=region].streaming .dayContent:has(.dayAgenda:hover):not(:has(.dayActions:focus-within)) .relativeDay{visibility:visible}
+ [role=region].streaming:not(.oneDay) .dayContent:has(.dayAgenda:hover) .dayActions:not(:focus-within) button{opacity:0}
+ [role=region].streaming:not(.oneDay) .dayContent:has(.dayAgenda:hover):not(:has(.dayActions:focus-within)) .relativeDay{visibility:visible}
 }
 [role=region].writing .quickBar{display:none}
 .quickBar{position:sticky;top:0;z-index:12;display:grid;box-sizing:border-box;grid-template-rows:max-content;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;align-items:start;background:var(--paper);padding:8px 0;max-width:var(--planner-column,600px);margin:0 auto;height:56px}
@@ -6504,4 +6656,49 @@ button:active:not(:disabled){opacity:.68}
   [role=region] .emptyActions{gap:4px}
   [role=region] .emptyActions button{font-size:13px;gap:4px;padding-inline:7px}
 }
+[role=region].streaming:not(.writing) :is(.currentDay,.dayEntry){padding-inline:0}
+[role=region] .quickBar:has(.feedPeriods){height:auto;min-height:56px}
+[role=region].streaming .quickBar .feedPeriods{grid-area:2/1/3/4}
+[role=region].streaming .quickBar:has(.hasDraft):not(.compactDraft) .feedPeriods{display:none}
+[role=region] .quickBar .quickMenu{width:32px;gap:0}
+[role=region] .quickBar:not(:has(.quickDate,.hasDraft)) .quickTask .compose{margin-right:38px}
+[role=region].streaming .quickBar.todayEntry:not(:has(.hasDraft)) .quickTask .compose{margin-right:78px}
+@container(max-width:420px){
+  [role=region].streaming:not(.oneDay) .quickBar:not(:has(.hasDraft)) .quickTask .compose{margin-right:78px}
+  [role=region].reviewing .feedPeriods button{padding-inline:6px}
+}
+[role=region] .feedTotals{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+.feedTotals button{display:grid;justify-items:start;gap:2px;padding:5px 4px;border-radius:8px;color:var(--muted);font:13px/18px var(--ui);flex:1 0 auto;white-space:nowrap}
+.feedTotals button strong{font:600 20px/24px var(--ui);color:var(--ink);font-variant-numeric:tabular-nums}
+.feedTotals button:is(:hover,[aria-pressed=true]){background:var(--tabs-bg)}
+.feedTotals button[aria-pressed=true] strong{color:var(--accent)}
+[role=region] .reviewHeading h2{min-width:0;flex:1}
+[role=region] .reviewHeading>div{display:flex;flex:none}
+[role=region] .reviewGroup:not(:first-child){border-top:1px solid var(--line)}
+[role=region] .reviewGroup summary{padding:10px 0}
+[role=region] .dock[data-date] .composerTools{gap:4px}
+[role=region] .dock[data-date] .composerTools>.fullPage{margin-right:auto}
+[role=region] .composerTools>.fullPage .glyph,.noteTop .glyph,.editors .glyph{display:block;width:17px;height:17px}
+[role=region] .dayContent .dock[data-date]:not([data-kind=task]).editing{padding:10px}
+[role=region] .dayContent .dock[data-date]:not([data-kind=task]) .message{padding:0}
+[role=region] .journalTitle{gap:8px;flex-wrap:wrap}
+[role=region] .journalTitle .editors{flex:none;margin-left:auto;align-items:center;gap:4px}
+[role=region] .editors button{height:32px;min-width:32px;gap:5px;align-items:center;justify-content:center;padding:4px 6px;border-radius:8px;font:500 13px/18px var(--ui)}
+[role=region] .linkMenu{display:none;padding:12px;gap:4px;box-sizing:border-box;text-align:left;font:400 14px/20px var(--ui)}
+[role=region] .linkMenu:popover-open{display:grid}
+[role=region] .linkMenu small{font:500 13px/18px var(--ui);color:var(--muted);padding:0 4px}
+[role=region] .linkMenu input{width:100%;box-sizing:border-box;min-height:36px;background:var(--tabs-bg);border-radius:8px;padding:6px 9px;margin:0 0 5px;font:400 14px/20px var(--ui)}
+[role=region] .linkMenu button{box-sizing:border-box;padding:7px 8px;font:400 14px/20px var(--ui);overflow-wrap:anywhere}
+[role=region] .linkMenu button:hover{background:var(--tabs-bg)}
+[role=region] .linkMenu button[aria-pressed=true]{color:var(--accent)}
+.planner .noteFullscreen[open]{position:fixed;inset:0;width:100%;height:100dvh;max-width:none;max-height:none;margin:0;border:0;border-radius:0;box-sizing:border-box;padding:16px max(18px,(100vw - 680px)/2) max(18px,env(safe-area-inset-bottom));background:var(--paper);color:var(--ink);display:grid;grid-template-rows:auto minmax(0,1fr);gap:16px}
+.noteTop{display:flex;align-items:center;gap:8px}
+.planner .noteTop .roundAction{display:grid;place-items:center;flex:0 0 34px;width:34px;height:34px;padding:0;border-radius:9px;color:var(--muted)}
+.planner .noteTop .confirm{background:var(--accent);color:var(--paper)}
+.planner .noteTop .confirm:disabled{background:var(--line);color:var(--muted)}
+.noteTop strong{flex:1;min-width:0;font:600 18px/24px var(--ui)}
+.noteTop strong::first-letter{text-transform:uppercase}
+.planner .noteFullscreen .message{font:400 18px/1.6 var(--ui);height:100%!important;max-height:none;overflow:auto;padding:0;border:0;background:none;resize:none}
+[role=region].writing .journalSheet{box-sizing:border-box;padding:16px 0;max-width:680px;margin:auto}
+[role=region].writing .journal{font:400 18px/1.6 var(--ui);padding:0}
 `;

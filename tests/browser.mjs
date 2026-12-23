@@ -89,6 +89,20 @@ try {
   await page.mouse.move(15, 20);
   await page.locator("#agenda").waitFor({state:"hidden"});
   console.log("Hover geometry OK");
+  const firstDay = await page.locator('[data-date="2027-05-12"].day').boundingBox();
+  const lastDay = await page.locator('[data-date="2027-05-22"].day').boundingBox();
+  await page.mouse.move(firstDay.x + 5, firstDay.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(lastDay.x + 5, lastDay.y + 5, { steps: 4 });
+  await page.mouse.up();
+  await page.locator("form").waitFor();
+  const range = page.locator(".draftRange");
+  await range.waitFor();
+  const bounds = await range.boundingBox();
+  assert.ok(Math.abs(bounds.x - firstDay.x) < 1);
+  assert.ok(Math.abs(bounds.x + bounds.width - lastDay.x - lastDay.width) < 1);
+  await page.keyboard.press("Escape");
+  await range.waitFor({ state: "detached" });
 
   await page.click("#more");
   await page.click("#quickText");

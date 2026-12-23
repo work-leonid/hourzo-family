@@ -7,7 +7,7 @@ const $ = (s) => document.querySelector(s),
   form = $("form"),
   input = $("form input");
 
-const query = new URLSearchParams(location.search);
+let query = new URLSearchParams(location.search);
 import { displayZone, eventClock } from "../shared/clock.js";
 let zone = displayZone(globalThis.planimo?.prefs.zone);
 export const viewingCity = () => zone;
@@ -25,7 +25,7 @@ export function refreshClock() {
 }
 refreshClock();
 const currentYear = now.getFullYear();
-const year = /^20[0-9]{2}$/.test(query.get("year"))
+let year = /^20[0-9]{2}$/.test(query.get("year"))
   ? +query.get("year")
   : globalThis.planimo
     ? currentYear
@@ -95,14 +95,25 @@ const months =
   "Январь Февраль Март Апрель Май Июнь Июль Август Сентябрь Октябрь Ноябрь Декабрь".split(
     " ",
   );
-const { D, weekday, iso, indexOfDate, segments } = calendarFor(year);
-const dates = Array.from({ length: D(12) }, (_, d) => new Date(year, 0, d + 1));
+let D, weekday, iso, indexOfDate, segments, dates;
+export function setYear(next, params) {
+  year = next;
+  query = params;
+  ({ D, weekday, iso, indexOfDate, segments } = calendarFor(year));
+  dates = Array.from({ length: D(12) }, (_, d) => new Date(year, 0, d + 1));
+}
+setYear(year, query);
 const date = (d) => dates[d] ?? new Date(year, 0, d + 1),
   month = (d) => date(d).getMonth();
 function formatter(options) {
   const format = new Intl.DateTimeFormat("ru", options);
   const cache = new Map();
+  let cachedYear = year;
   return (d) => {
+    if (cachedYear !== year) {
+      cache.clear();
+      cachedYear = year;
+    }
     if (!cache.has(d)) cache.set(d, format.format(date(d)));
     return cache.get(d);
   };

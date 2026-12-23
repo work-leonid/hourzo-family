@@ -572,7 +572,7 @@ if (globalThis.planimo && !globalThis.planimo.viewer) {
     openEdit(structuredClone(state.plans), id, null, d);
   };
 }
-function openEdit(next, id, e, chosenDay = next[id].a, preview = false) {
+function openEdit(next, id, e, chosenDay = next[id].a, preview = !state.plans[id]) {
   if (globalThis.planimo?.viewer) {
     const p = next[id];
     if (p.name)

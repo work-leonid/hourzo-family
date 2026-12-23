@@ -116,5 +116,10 @@ export function privateSession(
       throw e;
     }
   }
-  return { call, load, change, approve, store, transport, device };
+  // The authenticated document already contains every year. Keep the editor
+  // isolated from it and leave network reads to synchronization and writes.
+  function calendarYear(year) {
+    return structuredClone(readYear(doc, year));
+  }
+  return { call, load, change, approve, store, transport, device, calendarYear, current: () => doc };
 }

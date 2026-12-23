@@ -10,7 +10,7 @@ import {
   form,
   input,
 } from "./common.js";
-import { startApp, waiting, pending, failed } from "./storage.js";
+import { startApp, switchYear, waiting, pending, failed } from "./storage.js";
 import { setupPlanning } from "./planning.js";
 import { state } from "./state.js";
 import { agenda, closeAgenda, mark } from "./agenda.js";
@@ -40,6 +40,8 @@ function go(y, m) {
       if (m != null) params.set("month", String(m));
       if (document.body.classList.contains("planner-split")) params.set("view","planner");
     }
+    if (!params.has("view") && switchYear?.(Number(y), params))
+      return;
     location.search = params.toString();
   } else
     pending.then(() => {

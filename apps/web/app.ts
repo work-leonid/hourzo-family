@@ -165,10 +165,10 @@ function screen(title: string) {
 function validYear(value: string | null): value is string {
   return value !== null && /^20[0-9]{2}$/.test(value);
 }
-function restoreYear(userId: string, familyId: string) {
+function restoreYear(userId: string, familyId: string, selected?: number) {
   const key = "hourzo.year." + userId + "." + familyId;
   const url = new URL(location.href);
-  const year = url.searchParams.get("year");
+  const year = selected ? String(selected) : url.searchParams.get("year");
   try {
     if (validYear(year)) {
       localStorage.setItem(key, year);
@@ -945,8 +945,20 @@ async function init() {
     return;
   }
   const api = "/families/" + f.id;
+  // Fetch public assets while checking membership and unlocking the calendar.
+  if (!query.has("settings") && (lang === "ru" || lang === "en")) {
+    const script = node("link", document.head);
+    script.rel = "modulepreload";
+    script.href = "/" + lang + ".js";
+    const style = node("link", document.head);
+    style.rel = "preload";
+    style.as = "style";
+    style.href = "/calendar.css";
+  }
   const details = await request<Details>(api);
   if(!details.active&&f.role==="owner"&&f.name===setupName)return create(me,f);
+  const fragment = query.has("settings") ? null :
+    fetch("/" + lang + ".html").then(r => r.text()).catch(() => null);
   if(details.active){
     session=await security.unlock(f,me,details,qr);
     if(!session)return;
@@ -966,6 +978,8 @@ async function init() {
       viewKey: "hourzo.mobile." + me.id + "." + f.id,
       api: "/api" + api + "/",
       transport:session?.transport,
+      calendarYear: session?.calendarYear,
+      rememberYear: (year: number) => restoreYear(me.id, f.id, year),
       actor: me.name,
       uid: me.id,
       ideas:session?.ideas,
@@ -979,13 +993,14 @@ async function init() {
   const css = node("link", document.head);
   css.rel = "stylesheet";
   const [html] = await Promise.all([
-    fetch("/" + lang + ".html").then((r) => r.text()),
+    fragment,
     new Promise((resolve, reject) => {
       css.onload = resolve;
       css.onerror = reject;
       css.href = "/calendar.css";
     }),
   ]);
+  if (html === null) throw Error("Calendar unavailable");
   document.body.className = viewer ? "viewer" : "";
   document.body.innerHTML = html;
   const {dialog, account} = mountSettings(root, t, () => settings(me, f, details), closeSettings);

@@ -376,6 +376,7 @@ export function openWishes(
   }
   function fromEvent(event) {
     popup(event.plan.name);
+    editor.classList.add("eventLinks");
     const connected = state.index.related(event.id, "wish").map((r) => r.item);
     for (const wish of connected)
       button(editor, wish.title, () => edit(wish), "row");

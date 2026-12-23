@@ -1295,3 +1295,24 @@ section.board > .toolbar:has(.quick-wish) {
   .compose:not(.editing) .privacy button,.compose:not(.editing) footer .primary {padding-inline:8px;font-size:13px}
   .board .editor.compose .preview textarea {font-size:16px}
 }
+
+/* A list of wishes linked to an event needs only the space its rows occupy. */
+dialog.board[open]:has(> .eventLinks[open]) {
+  width:min(440px, calc(100vw - 24px));
+  height:fit-content;
+  max-height:calc(100dvh - 32px);
+  padding:16px;
+  border-radius:18px;
+}
+.board > .eventLinks[open] {
+  margin:0;
+  min-height:0;
+  padding:0;
+  font:14px/20px -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}
+.eventLinks > header {margin:0 0 10px 8px}
+.eventLinks h3 {font:600 18px/24px -apple-system, BlinkMacSystemFont, system-ui, sans-serif}
+.eventLinks > .primary {display:block;width:100%;margin:8px 0 0;border-radius:10px}
+.eventLinks > p {margin:18px 8px 6px;color:var(--sub);font-size:13px;letter-spacing:normal}
+.eventLinks > .row {padding:9px 8px;min-height:40px;border-radius:8px;color:var(--ink)}
+.eventLinks > .row:hover {background:var(--line)}

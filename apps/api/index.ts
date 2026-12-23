@@ -169,16 +169,13 @@ async function route(req: Request, env: Env) {
     return json(rows.results.map(row=>({at:row.createdAt,current:row.id===session.session.id})));
   }
   if (path === "/api/me" && get) {
-    const families = (
-      await sql(
+    const [families, prefs] = await Promise.all([
+      sql(
         "SELECT f.*,m.role FROM membership m JOIN family f ON m.familyId=f.id WHERE userId=? ORDER BY f.rowid",
         uid,
-      ).all<NameRow & { role: string }>()
-    ).results;
-    const prefs = await sql(
-      "SELECT value FROM preference WHERE userId=?",
-      uid,
-    ).first<string>("value");
+      ).all<NameRow & { role: string }>(),
+      sql("SELECT value FROM preference WHERE userId=?", uid).first<string>("value"),
+    ]);
     const box = vault(env.CALENDAR_KEY, "account/" + uid);
     let settings = {};
     if (prefs) {
@@ -200,7 +197,7 @@ async function route(req: Request, env: Env) {
       email: user!.email,
       name: user!.name,
       families: await Promise.all(
-        families.map(async (f) => ({
+        families.results.map(async (f) => ({
           id: f.id,
           role: f.role,
           name: await directory(env, f.id).familyName(f),

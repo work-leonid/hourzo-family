@@ -163,20 +163,42 @@ try {
       await shell.locator(".taskMenu[open]").waitFor();
       await page.keyboard.press("Escape");
       await shell.locator(".taskMenu").waitFor({ state: "detached" });
-      for (const name of ["Проекты", "Дела", "Дневник", "Обзор", "Лента"]) {
+      await taskRow.click({button:"right"});
+      await shell.getByText("Добавить в проект", {exact:true}).click();
+      await shell.locator(".projectChoices").getByText("Агентство", {exact:true}).click();
+      await taskRow.click({button:"right"});
+      await shell.getByText("Сменить проект", {exact:true}).click();
+      await shell.getByText("Убрать из проекта", {exact:true}).click();
+      await card.locator(".dayName").click();
+      await taskRow.hover();
+      const addNote = card.locator(".dayActions .note").locator("..");
+      assert.equal(await addNote.evaluate(el => getComputedStyle(el).opacity), "1");
+      await addNote.click();
+      await card.getByRole("button",{name:"Развернуть запись"}).click();
+      const fullNote = shell.locator(".noteFullscreen textarea");
+      await fullNote.fill("Черновик");
+      await fullNote.press("Escape");
+      assert.equal(await card.locator(".dock[data-date] .message").inputValue(),"Черновик");
+      await card.locator(".dock[data-date] .message").press("Escape");
+      await card.locator(".dayName").click();
+      for (const name of ["Проекты", "Без даты", "Дневник", "Лента"]) {
         await menu.click();
         await tabs.getByText(name, { exact: true }).click();
         assert(await tabs.isHidden());
-        if (name === "Дневник" || name === "Обзор") {
+        if (name === "Дневник") {
           assert.equal(await quick.count(), 0);
-          assert(await shell.locator(name === "Дневник" ? ".reader" : ".review").isVisible());
-          if (name === "Обзор") {
-            await shell.locator(".reviewFilters .editorSelect").last().click();
-            await shell.locator("#choiceList").getByText("Записи", { exact: true }).click();
-            assert.equal(await shell.locator(".balanceGrid").count(), 0);
-          }
+          assert(await shell.locator(".reader").isVisible());
         } else assert(await quick.isVisible());
       }
+      assert.equal(await tabs.getByText("Обзор").count(), 0);
+      const periods = bar.locator(".feedPeriods");
+      await periods.getByText("Месяц").click();
+      await shell.locator(".feedTotals").waitFor();
+      await shell.locator(".reviewFilters .editorSelect").last().click();
+      await shell.locator("#choiceList").getByText("Записи", { exact: true }).click();
+      assert.equal(await shell.locator(".balanceGrid").count(), 0);
+      await periods.getByText("Год", {exact:true}).click();
+      await periods.getByText("Дни").click();
       assert.equal(await tabs.getByText("Неделя").count(), 0);
       await page.locator(".brand .profile").click();
       const settings = page.locator(".settings-dialog");
@@ -740,7 +762,7 @@ try {
         "10:30",
       );
       await menu.click();
-      await tabs.getByText("Дела", { exact: true }).click();
+      await tabs.getByText("Без даты", { exact: true }).click();
       const heading = shell.locator(".periodBar h2");
       const week = await heading.textContent();
       await shell.locator(".periodBar button.nextWeek").click();

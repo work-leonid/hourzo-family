@@ -52,6 +52,19 @@ export function wishStore(
     return workspace(data.space);
   }
   const write = (personal) => session.call({ op: "saveWishes", personal });
+  // Only the current device session may reuse a verified planner. A late
+  // read must not replace a more recent save or unlock a locked snapshot.
+  let planner, plannerRevision = -1;
+  function rememberPlanner(packet, mine, locked = false) {
+    const revision = packet?.revision ?? 0;
+    if (revision < plannerRevision) return;
+    plannerRevision = revision;
+    planner = locked ? null : { planner: mine.planner };
+  }
+  function cachedPlanner() {
+    const doc = session.current?.();
+    return doc && planner ? { doc, mine: planner } : null;
+  }
   async function load() {
     const [doc, packet] = await Promise.all([session.load(), read()]);
     const locked =
@@ -60,6 +73,7 @@ export function wishStore(
     const family = workspace(doc.workspace);
     const wishes = (space) => space.items.filter((w) => w.type === "wish");
     const index = workspaceIndex(doc.records, family, mine);
+    rememberPlanner(packet, mine, locked);
     return {
       doc,
       packet,
@@ -228,7 +242,10 @@ export function wishStore(
     if (JSON.stringify(mine.planner) !== JSON.stringify(previous)) throw conflict();
     if (next.version !== 1 || (previous && previous.version !== 1))
       throw Error("Unsupported planner");
-    await write(await wrap(doc, packet, { ...mine, planner: next }));
+    const updated = { ...mine, planner: next };
+    const sealed = await wrap(doc, packet, updated);
+    await write(sealed);
+    rememberPlanner(sealed, updated);
   }
   async function addFamilyEvent(year, plan) {
     if (viewer) throw Error("Read only");
@@ -260,5 +277,5 @@ export function wishStore(
     await session.store("save", next);
     return next;
   }
-  return { load, change, respond, syncDevices, recover, replaceRecovery, savePlanner, addFamilyEvent, editFamilyEvent };
+  return { load, cachedPlanner, change, respond, syncDevices, recover, replaceRecovery, savePlanner, addFamilyEvent, editFamilyEvent };
 }

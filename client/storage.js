@@ -1,14 +1,14 @@
 const transport = globalThis.planimo?.transport ?? fetch;
 import { changes } from "../shared/events.js";
-import { D, year, $, board, form, mobile, query, now } from "./common.js";
+import { D, year, setYear, $, board, form, mobile, query, now } from "./common.js";
 let render, refreshPlans;
 import { state, mobileKey } from "./state.js";
 
 import { demo } from "../shared/local.js";
 const key = "family-sketch-" + year;
 let historyStack = [];
-const localFile = location.protocol === "file:",
-  api = (globalThis.planimo?.api ?? "/api/") + year;
+const localFile = location.protocol === "file:";
+let api = (globalThis.planimo?.api ?? "/api/") + year;
 let revision = 0,
   pending = Promise.resolve(),
   failed = false,
@@ -258,9 +258,12 @@ async function init(familyButtons) {
   }
   $("header").inert = true;
   try {
-    const res = await transport(api);
-    if (!res.ok) throw Error();
-    const data = await res.json();
+    let data = globalThis.planimo?.calendarYear?.(year);
+    if (!data) {
+      const res = await transport(api);
+      if (!res.ok) throw Error();
+      data = await res.json();
+    }
     revision = data.revision;
     if (data.format !== 3) throw Error();
     state.plans = saved = data.plans;
@@ -303,9 +306,53 @@ $("#undo").onclick = () => {
   }
 };
 
+export let switchYear;
+
 function startApp(views) {
   ({ render, refreshPlans } = views);
-  const initialized = init(views.familyButtons);
+  let initialized = init(views.familyButtons);
+  let switching = false;
+  if (globalThis.planimo?.calendarYear) {
+    const initialYear = year;
+    switchYear = (next, params, pop = false) => {
+      if (waiting || failed || offline || switching || state.drag || $("#panel").open ||
+          !/^20[0-9]{2}$/.test(String(next)))
+        return false;
+      switching = true;
+      // The previous year's cells remain visible while IndexedDB checks drafts.
+      board.inert = $("#mobileDays").inert = $("#mobileMonth").inert =
+        $("#mobileQuick").inert = true;
+      generation++;
+      historyStack = [];
+      setYear(next, params);
+      api = globalThis.planimo.api + year;
+      state.mobileDay = undefined;
+      state.focus = false;
+      state.variant = "";
+      state.compare = null;
+      $("#year").value = String(year);
+      $("#year").dispatchEvent(new Event("refresh-choice"));
+      document.title = "Hourzo · " + year;
+      if (!pop) history.pushState(null, "", "?" + params);
+      globalThis.planimo.rememberYear(year);
+      initialized = init(views.familyButtons).finally(() => {
+        switching = false;
+        if (!failed) {
+          board.inert = $("#mobileDays").inert = $("#mobileMonth").inert =
+            $("#mobileQuick").inert = false;
+          notifyCalendar();
+          window.dispatchEvent(new Event("hourzo-sync"));
+        }
+      });
+      return true;
+    };
+    window.addEventListener("popstate", () => {
+      const params = new URLSearchParams(location.search);
+      const target = params.get("year");
+      const next = /^20[0-9]{2}$/.test(target) ? Number(target) : initialYear;
+      if (next !== year && !switchYear(next, params, true)) location.reload();
+    });
+  }
   if (globalThis.planimo) globalThis.planimo.calendarSaved = async () => {
     await initialized;
     await pending;
@@ -314,6 +361,7 @@ function startApp(views) {
   initialized.then(() => {
     if (localFile) return;
     const ready = () =>
+      !switching &&
       !failed &&
       !offline &&
       !waiting &&
@@ -324,6 +372,7 @@ function startApp(views) {
       !document.hidden;
     async function sync() {
       if (!ready()) return;
+      const started = generation;
       try {
         const res = await transport(api, {
           headers: { "If-None-Match": '"' + revision + '"' },
@@ -332,7 +381,7 @@ function startApp(views) {
           return location.reload();
         if (!res.ok) return;
         const data = await res.json();
-        if (ready() && data.revision > revision) {
+        if (started === generation && ready() && data.revision > revision) {
           if (JSON.stringify(saved) !== JSON.stringify(data.plans))
             window.dispatchEvent(new Event("hourzo-updated"));
           state.plans = saved = data.plans;

@@ -1179,11 +1179,14 @@ form :focus-visible {
   display: none;
 }
 #notes summary:before {
-  content: "＋";
-  margin-right: 6px;
+  content: "";
+  flex:0 0 16px;
+  height:16px;
+  background:linear-gradient(currentColor 0 0) center/14px 1.6px no-repeat,
+    linear-gradient(currentColor 0 0) center/1.6px 14px no-repeat;
 }
 #notes[open]>summary:before {
-  content: "−";
+  background-size:14px 1.6px,0 0;
 }
 #notes summary:hover {
   color: light-dark(oklch(0.331 0.05 167), oklch(0.94 0.042 167));
@@ -2241,7 +2244,8 @@ form #notes>summary{display:flex;align-items:center;padding:8px 2px;font-size:13
 form #notes>summary span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 form #notes #note{display:block;margin:4px 0;min-height:76px;max-height:140px;resize:vertical;padding-block:8px;line-height:1.4}
 form #notes #url{flex:1}
-form #notes>summary:before{margin-right:7px}
+form #notes>summary:before{margin-right:8px}
+form[slot=event] #notes>summary{font:500 14px/20px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:var(--tabs-text);min-height:32px;padding-block:6px}
 form .actions{gap:8px;border-top:var(--control-stroke);margin-top:0;padding-top:10px}
 form .certainty{padding:3px;border-radius:var(--field-radius);flex:none}
 form .certainty button{height:calc(var(--field-height) - 6px);padding-inline:8px;border-radius:6px;font-size:var(--field-size)}
@@ -2326,8 +2330,8 @@ form[slot=event] .eventBack:hover {background:var(--field-tint)}
 form[slot=event] .planTitle input {padding-left:0;font-weight:600;font-size:18px;background:transparent}
 form[slot=event] #del:not(:hover,:focus-visible) {color:var(--tabs-text)}
 form[slot=event] .actions {border:0;padding-top:2px}
-form[slot=event] #eventWishes {justify-self:start;display:inline-flex;gap:8px;width:auto;margin:-8px 0 0 -4px;padding:6px;color:var(--tabs-text);font-weight:500}
-form[slot=event] #eventWishes::before {content:"";width:14px;height:14px;background:currentColor;clip-path:polygon(50% 0,64% 36%,100% 50%,64% 64%,50% 100%,36% 64%,0 50%,36% 36%)}
+form[slot=event] #eventWishes {justify-self:start;display:inline-flex;gap:8px;width:auto;margin:-8px 0 0 -4px;padding:6px;color:var(--tabs-text);height:32px;font:500 14px/20px -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+form[slot=event] #eventWishes::before {content:"";width:16px;height:16px;background:currentColor;clip-path:polygon(50% 0,64% 36%,100% 50%,64% 64%,50% 100%,36% 64%,0 50%,36% 36%)}
 form[slot=event] #eventWishes:hover {background:var(--field-tint)}
 form[slot=event] .certainty button {padding-inline:6px;font-size:13px}
 form[slot=event] .actions button[type=submit] {font-size:13px}
@@ -2480,3 +2484,5 @@ body:has(#mobileDays.calendarDay) #mobileQuick {display:none}
   .monthMap .busy {background:var(--control-accent)}
   .monthMap .now {outline:1px solid var(--control-accent);outline-offset:1px}
 }
+
+body.planner-split > [data-planner-root][data-writing]{inset:0;width:100%;z-index:30;--toolbar:0px!important}

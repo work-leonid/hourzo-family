@@ -351,7 +351,6 @@ if (globalThis.planimo && !globalThis.planimo.viewer) {
         (item) =>
           item.type === "task" &&
           typeof item.slot === "string" &&
-          item.slot.startsWith(year + "-") &&
           /^\d{4}-\d{2}-\d{2}$/.test(item.slot),
       )
       .map(({ id, slot, title, done, time, part, people, cadence }) => ({
@@ -378,6 +377,7 @@ function tasksByDay() {
   if (state.printing || state.big || state.onlyImportant || selected[0] >= 0)
     return days;
   for (const item of personalTasks) {
+    if (!item.slot.startsWith(year + "-")) continue;
     if (!forPeople(item, state.who) || (state.hideRepeats && item.cadence))
       continue;
     if (!days.has(item.slot)) days.set(item.slot, []);
