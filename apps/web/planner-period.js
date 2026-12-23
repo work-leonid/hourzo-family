@@ -105,6 +105,7 @@ export function collectPeriod({
   events,
   shift,
   projectFor,
+  scheduled = false,
 }) {
   const rows = [];
   const put = (date, type, title, extra = {}) => {
@@ -114,7 +115,12 @@ export function collectPeriod({
   const journals = new Map();
   for (const item of model.items) {
     if (item.type === "task") {
-      const when = (item.done && item.completed) || item.slot;
+      // The feed follows the scheduled date. The standalone report tracks completions.
+      if (scheduled && !item.done && item.due && item.due !== item.slot)
+        put(item.due, "deadline", item.title, {
+          item, project: projectFor(item), people: item.people,
+        });
+      const when = (!scheduled && item.done && item.completed) || item.slot;
       if (!when) continue;
       const date = when.startsWith("m")
         ? when.slice(1) + "-01"

@@ -42,6 +42,14 @@ try {
       await page.click("#overview");
       assert.equal(await page.locator("[data-planner-root] .task").count(), 0);
       await empty.locator(".emptyView .emptyActions button").first().waitFor();
+      await empty.locator(".quickMenu").click();
+      await empty.locator(".pageTabs").getByText("Проекты", { exact: true }).click();
+      const firstProject = empty.locator(".emptyView .collectionEntry");
+      const create = firstProject.getByRole("button", { name: "Создать проект" });
+      assert(await create.isDisabled());
+      await firstProject.getByPlaceholder("Название проекта").fill("Ремонт кухни");
+      await create.click();
+      await empty.locator(".projectTitle").getByText("Ремонт кухни").waitFor();
       const month = await browser.newPage({ viewport: { width: 390, height: 812 } });
       month.setDefaultTimeout(8000);
       month.on("pageerror", (e) => errors.push(e.message));
@@ -198,7 +206,14 @@ try {
       const dayLayout = await geometry();
       for (const range of ["Полгода", "Год", "Месяц"]) {
         await periods.getByText(range, { exact: true }).click();
-        await shell.locator(".periodEntries [data-type=journal]").first().waitFor();
+        const agenda = shell.locator(".review .dayEntry").filter({
+          has: page.locator('time[datetime="2026-12-22"]'),
+        });
+        await agenda.locator(".dayAgenda .feedTask").first().waitFor();
+        assert.deepEqual(await agenda.locator(
+          ".dayAgenda .editableTitle,.dayAgenda .eventText>span,.dayAgenda .anytime",
+        ).allTextContents(), order);
+        assert(await agenda.locator(".dayText .excerpt").first().isVisible());
         assert.deepEqual(await geometry(), dayLayout);
         assert.equal(await shell.locator(".reviewGroup,.monthExcerpt,.feedTotals").count(), 0);
       }
@@ -250,17 +265,19 @@ try {
       await menu.click();
       await tabs.getByText("Лента").click();
       await datePicker.click();
-      const weekRange = shell.locator(".weekBar button").first();
-      assert.match(await weekRange.textContent(), /\d+.*–.*\d+/);
+      const weekRange = shell.locator(".focusToggle");
+      const strip = shell.locator(".strip");
+      assert.equal(await strip.locator("button").count(), 31);
+      await shell.locator(".weekBar").getByLabel("Предыдущий месяц").click();
+      assert.equal(await strip.locator("button").count(), 30);
+      await shell.locator(".weekBar").getByLabel("Следующий месяц").click();
       await weekRange.click();
       assert.equal(
         await shell.locator(".weekFocus textarea:visible").count(),
         3,
       );
       await weekRange.click();
-      const strip = shell.locator(".strip");
-      assert.equal(await strip.locator("button").count(), 7);
-      const chosen = strip.locator("button").nth(3);
+      const chosen = strip.locator('button[data-date="2026-12-24"]');
       const date = await chosen.getAttribute("data-date");
       await quick.fill("Задача на выбранный день");
       await datePicker.click();
@@ -437,7 +454,10 @@ try {
       await page.goto(url + "?view=planner");
       const entry = bar.locator(".message");
       await datePicker.click();
-      await shell.getByRole("button", { name: "Предыдущая неделя" }).click();
+      await shell.locator(".weekBar").getByLabel("Предыдущий месяц").click();
+      assert(await strip.locator('button[data-date="2026-11-22"]').isVisible());
+      await datePicker.press("Escape");
+      assert(await strip.isHidden());
       await entry.fill("купить ёлку завтра");
       const tomorrow = await page.evaluate(() => {
         const d = new Date();
@@ -672,6 +692,25 @@ try {
       await shell.locator(".dayEntry").last().scrollIntoViewIfNeeded();
       await shell.getByText("Старая запись 1", { exact: true }).waitFor();
       assert.equal(await shell.locator(".moreDays").count(), 0);
+      // Totals include the entire month, and only days with multiple payments get a subtotal.
+      await page.evaluate(() => {
+        sessionStorage.clear();
+        sessionStorage.setItem("plannerPreview", JSON.stringify({
+          version: 1, items: [], links: [],
+          operations: [
+            ["2026-11-30", 99900], ["2026-12-01", 50000],
+            ["2026-12-22", -4000], ["2026-12-22", -16000],
+          ].map(([date, cents], i) => ({id:"op"+i, title:"Платёж "+i, date, cents, currency:"USD"})),
+        }));
+      });
+      await page.goto(url + "?view=planner");
+      const sums = async grid => (await grid.locator("strong").allTextContents())
+        .map(text => text.replace(/[^0-9-]/g, ""));
+      await card.locator(".dayPayments .balanceGrid").waitFor();
+      assert.deepEqual(await sums(card.locator(".dayPayments .balanceGrid")), ["0","200","-200"]);
+      await periods.getByText("Месяц", {exact:true}).click();
+      assert.deepEqual(await sums(shell.locator(".review > .balanceGrid")), ["500","200","300"]);
+      assert.equal(await shell.locator(".review .dayPayments .balanceGrid").count(), 1);
       // An undated project task stays in the project, a dated task shares its calendar slot.
       await page.evaluate(
         ({ tomorrow }) => {

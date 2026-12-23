@@ -203,11 +203,12 @@ export async function openPlanner(store, lang, page = null) {
       (x.p.time || "").localeCompare(y.p.time || ""),
     );
   }
+  const inFeed = () => mode === "stream" || (page && mode === "review");
   function appointments(parent, plans, date) {
     if (!plans.length) return;
     const list = add(parent, "div", null, "appointments");
     for (const { p, tentative } of plans) {
-      const editable = page && mode === "stream" && store.editFamilyEvent;
+      const editable = page && inFeed() && store.editFamilyEvent;
       const line = add(list, editable ? "div" : "label", null, "appointment");
       const key = date + ":" + p.id;
       const box = add(line, "input");
@@ -218,10 +219,10 @@ export async function openPlanner(store, lang, page = null) {
         model.completedEvents ??= {};
         if (box.checked) model.completedEvents[key] = true;
         else delete model.completedEvents[key];
-        if (page && mode === "stream") refresh();
+        if (page && inFeed()) refresh();
         else changed();
       };
-      if (page && mode === "stream") {
+      if (page && inFeed()) {
         const content = add(line, editable ? "button" : "span", null, "eventText");
         if (editable) {
           content.dataset.event = "event:" + date + ":" + p.id;
@@ -584,7 +585,13 @@ export async function openPlanner(store, lang, page = null) {
       const active = mode === "review" ? size === reviewSize : size === 0;
       const b = button(ranges, name, () => {
         if (active) return;
-        if (mode !== "review") reviewDate = selected;
+        if (mode !== "review") {
+          reviewDate = selected;
+          if (page) {
+            reviewPerson = reviewProject = "";
+            reviewMode = "all";
+          }
+        }
         mode = size ? "review" : "stream";
         if (size) reviewSize = size;
         focusedDay = returnToReview = false;
@@ -604,6 +611,7 @@ export async function openPlanner(store, lang, page = null) {
       events,
       shift,
       projectFor,
+      scheduled: !!page,
     });
     const box = add(parent, "div", null, "review");
     const periodTitle =
@@ -630,6 +638,7 @@ export async function openPlanner(store, lang, page = null) {
     ]) {
       const b = roundAction(pager, dir < 0 ? "previousWeek" : dir ? "nextWeek" : "today", name, () => {
         reviewDate = dir ? monthAt(reviewDate, dir * reviewSize) : today;
+        if (page) dialog.scrollTop = 0;
         render();
       });
       b.disabled =
@@ -645,7 +654,7 @@ export async function openPlanner(store, lang, page = null) {
         [[t("Открыть ленту", "Open feed"), () => selectInFeed(localDate()), "stream"]]);
       return;
     }
-    if (reviewSize === 1) {
+    if (!page && reviewSize === 1) {
       const days = add(box, "details", null, "monthDays");
       add(days, "summary", t("Выбрать день", "Choose day"));
       const grid = add(days, "div");
@@ -734,6 +743,40 @@ export async function openPlanner(store, lang, page = null) {
             ["journal", "note", "reflection"].includes(r.type)) ||
           (reviewMode === "task" && r.type === "deadline")),
     );
+    if (page) {
+      const filteredView = reviewProject || reviewPerson || reviewMode !== "all";
+      if (!matches.length && filteredView) {
+        emptyView(box, "search", t("Нет совпадений", "No results"), "",
+          [[t("Сбросить фильтры", "Reset filters"), () => {
+            reviewProject = reviewPerson = "";
+            reviewMode = "all";
+            render();
+          }]]);
+        return;
+      }
+      const dates = new Set();
+      const flexible = new Map();
+      for (const row of matches) {
+        if (row.period) {
+          const slot = row.item.slot;
+          if (!flexible.has(slot)) flexible.set(slot, []);
+          flexible.get(slot).push(row.item);
+          continue;
+        }
+        dates.add(row.date);
+        if (row.end)
+          for (let d = shift(row.date, 1); d <= row.end; d = shift(d, 1)) dates.add(d);
+      }
+      const payments = matches.flatMap(r => r.operation ? [r.operation] : []);
+      if (reviewSize === 1) moneySummary(box, payments);
+      stream(box, true, dates, { payments, matches, filteredView });
+      for (const [slot, tasks] of flexible) {
+        const group = add(box, "div", null, "period");
+        add(group, "h2", label(slot));
+        groupedTasks(group, tasks);
+      }
+      return;
+    }
     moneySummary(
       box,
       matches.flatMap((r) => (r.operation ? [r.operation] : [])),
@@ -748,14 +791,7 @@ export async function openPlanner(store, lang, page = null) {
       money: t("Деньги", "Money"),
       deadline: t("Срок", "Due"),
     };
-    if (page && !matches.length)
-      emptyView(box, "search", t("Нет совпадений", "No results"), "",
-        [[t("Сбросить фильтры", "Reset filters"), () => {
-          reviewProject = reviewPerson = "";
-          reviewMode = "all";
-          render();
-        }]]);
-    else if (!matches.length)
+    if (!matches.length)
       add(
         box,
         "p",
@@ -792,71 +828,42 @@ export async function openPlanner(store, lang, page = null) {
         ]
           .map((type) => items.find((r) => r.type === type))
           .find(Boolean);
-        if (!page && highlight) add(block, "p", highlight.title, "monthExcerpt");
+        if (highlight) add(block, "p", highlight.title, "monthExcerpt");
       }
-      // The feed keeps the date order from collectPeriod. Only the standalone
-      // review dialog groups entries by type.
-      const sections = [];
-      if (page) {
-        sections.push([add(block, "div", null, "periodEntries"), items]);
-      } else {
-        const groups = new Map();
-        for (const row of items) {
-          const k =
-            row.type === "task" && row.date < today && !row.period
-              ? "unfinished"
-              : row.type;
-          if (!groups.has(k)) groups.set(k, []);
-          groups.get(k).push(row);
-        }
-        for (const type of [
-          "done",
-          "journal",
-          "reflection",
-          "note",
-          "money",
-          "event",
-          "task",
-          "deadline",
-          "unfinished",
-        ]) {
-          const group = groups.get(type);
-          if (!group) continue;
-          const section = add(block, "details", null, "reviewGroup");
-          section.open =
-            reviewSize === 1 ? type !== "unfinished" : reviewMode !== "all" && months.size === 1;
-          const head = add(
-            section,
-            "summary",
-            labels[type] || t("Без отметки о выполнении", "Not marked done"),
-          );
-          add(head, "span", String(group.length));
-          sections.push([section, group]);
-        }
+      const groups = new Map();
+      for (const row of items) {
+        const k =
+          row.type === "task" && row.date < today && !row.period
+            ? "unfinished"
+            : row.type;
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(row);
       }
-      for (const [section, group] of sections) {
+      for (const type of [
+        "done",
+        "journal",
+        "reflection",
+        "note",
+        "money",
+        "event",
+        "task",
+        "deadline",
+        "unfinished",
+      ]) {
+        const group = groups.get(type);
+        if (!group) continue;
+        const section = add(block, "details", null, "reviewGroup");
+        section.open =
+          reviewSize === 1 ? type !== "unfinished" : reviewMode !== "all" && months.size === 1;
+        const head = add(
+          section,
+          "summary",
+          labels[type] || t("Без отметки о выполнении", "Not marked done"),
+        );
+        add(head, "span", String(group.length));
         for (const r of group) {
           const line = button(section, "", () => {
-            if (r.operation?.legacy) {
-              if (line.nextElementSibling?.classList.contains("attachPayment"))
-                return;
-              const attach = add(section, "div", null, "attachPayment");
-              line.after(attach);
-              const project = choiceField(
-                attach,
-                t("Проект", "Project"),
-                projectOptions(t("Выбрать проект", "Choose project")),
-                "",
-              );
-              button(attach, t("Привязать", "Attach"), () => {
-                if (!project.value) return;
-                r.operation.legacy.projectId = project.value;
-                attachProjectPayments(model);
-                refresh();
-              });
-              button(attach, t("Отмена", "Cancel"), () => attach.remove());
-              return;
-            }
+            if (r.operation?.legacy) return attachPayment(line, r.operation);
             if (
               r.type === "note" ||
               r.type === "deadline" ||
@@ -879,13 +886,7 @@ export async function openPlanner(store, lang, page = null) {
               (r.end && r.end !== r.date
                 ? " – " + dateText(r.end, { day: "numeric", month: "short" })
                 : "");
-          if (page) {
-            line.dataset.type = r.type;
-            const kind = r.type === "event" ? t("Событие", "Event")
-              : r.type === "task" ? t("Задача", "Task")
-              : r.type === "note" ? t("Заметка", "Note") : labels[r.type];
-            add(line, "small", dateLabel + " · " + kind);
-          } else add(line, "small", dateLabel);
+          add(line, "small", dateLabel);
           const content = add(line, "span");
           const context = [
             r.type === "deadline" ? "" : r.project?.title,
@@ -893,14 +894,13 @@ export async function openPlanner(store, lang, page = null) {
             peopleText(r.people),
             r.operation?.planned ? t("План", "Planned") : "",
           ].filter(Boolean);
-          if (context.length && !page) add(content, "small", context.join(" · "));
+          if (context.length) add(content, "small", context.join(" · "));
           add(
             content,
             "span",
             (r.tentative || r.item?.approx ? "≈ " : "") + r.title,
             "reviewText",
           );
-          if (context.length && page) add(content, "small", context.join(" · "));
           if (r.operation)
             add(
               content,
@@ -2055,7 +2055,7 @@ export async function openPlanner(store, lang, page = null) {
         updated?.focus({ preventScroll: true });
         updated?.scrollIntoView({ block: "nearest" });
       } else if (dock.isConnected) showSavedDay(target, "calendar");
-      else if (mode === "stream" && !dialog.classList.contains("writing"))
+      else if (inFeed() && !dialog.classList.contains("writing"))
         render();
     };
     title.focus({ preventScroll: true });
@@ -2089,7 +2089,7 @@ export async function openPlanner(store, lang, page = null) {
       if (input.value.trim()) {
         drafts.delete(key);
         submit(input.value.trim());
-        if (parent === quickBar) return;
+        if (parent === quickBar || (page && !form.isConnected)) return;
         const next = [...body.querySelectorAll("form")].find(
           (f) => f.dataset.entry === key,
         );
@@ -3232,6 +3232,7 @@ export async function openPlanner(store, lang, page = null) {
         model.notes[d]?.trim() ||
         model.reflections[d]?.trim() ||
         events(d).length ||
+        feedPayments.some(op => op.date === d) ||
         model.items.some((i) => i.slot === d && !i.done)
       ),
     );
@@ -3273,7 +3274,7 @@ export async function openPlanner(store, lang, page = null) {
     const label = button(
       el,
       "",
-      () => (focusedDay ? leaveDay() : go(d)),
+      () => focusedDay ? leaveDay() : mode === "review" ? openReviewDay(d) : go(d),
       focusedDay
         ? t("Вся лента", "Show feed")
         : t("Только этот день", "Focus on this day"),
@@ -3945,9 +3946,10 @@ export async function openPlanner(store, lang, page = null) {
       dialog.scrollTop += el.getBoundingClientRect().top - origin.offset;
     }
   }
-  function showProjectNotes(holder, date) {
+  function showProjectNotes(holder, date, range) {
     holder.replaceChildren();
     for (const p of allProjects()) {
+      if (range?.filteredView && !range.matches.some(r => r.type === "note" && r.project === p)) continue;
       for (const note of p.entries || []) {
         if (note.date !== date || !note.text?.trim()) continue;
         const preview = button(holder, "", () => openProject(p, preview, note));
@@ -3961,11 +3963,15 @@ export async function openPlanner(store, lang, page = null) {
 
   function projectDirectory(center) {
     const list = add(center, "div", null, "projectList");
-    const field = quickBar.querySelector(".message");
-    if (allProjects().length) {
-      field.placeholder = t("Найти или создать", "Find or create");
-      field.setAttribute("aria-label", t("Найти или создать проект", "Find or create a project"));
+    if (!allProjects().length) {
+      const empty = emptyView(list, "folder", t("Первый проект", "Your first project"),
+        t("Соберите задачи и заметки по одной теме.", "Keep related tasks and notes together."));
+      collectionEntry(empty);
+      return;
     }
+    const field = quickBar.querySelector(".message");
+    field.placeholder = t("Найти или создать", "Find or create");
+    field.setAttribute("aria-label", t("Найти или создать проект", "Find or create a project"));
     function filter() {
       list.replaceChildren();
       const query = field.value.trim().toLowerCase();
@@ -3976,9 +3982,7 @@ export async function openPlanner(store, lang, page = null) {
             () => field.form.requestSubmit());
           create.className = "createProject";
           glyph(create, "plus");
-        } else emptyView(list, "folder", t("Проектов пока нет", "No projects yet"),
-          t("В проекте можно собрать задачи и заметки по одной теме.", "Keep related tasks and notes together in a project."),
-          [[t("Создать проект", "Create project"), focusEntry, "plus"]]);
+        }
       }
       for (const pinned of [true, false]) {
         const group = matches.filter(p => !!inFocus(p) === pinned);
@@ -4396,16 +4400,17 @@ export async function openPlanner(store, lang, page = null) {
       }
     }
   }
-  function projectDeadlines(parent, date) {
+  function projectDeadlines(parent, date, range) {
     if (
       page &&
-      (date > localDate() ||
+      (range || date > localDate() ||
         (date === localDate() && (selected !== date || focusedDay)))
     ) {
       for (const item of model.items) {
         if (
           item.type !== "task" ||
           item.done ||
+          (range && !acceptsTask(item)) ||
           item.due !== date ||
           item.slot === date
         )
@@ -4417,6 +4422,7 @@ export async function openPlanner(store, lang, page = null) {
       }
     }
     for (const p of allProjects().filter((p) => p.deadline === date)) {
+      if (range?.filteredView && !range.matches.some(r => r.type === "deadline" && r.project === p)) continue;
       const link = button(parent, t("Срок · ", "Due · ") + p.title, () =>
         openProject(p),
       );
@@ -4486,8 +4492,50 @@ export async function openPlanner(store, lang, page = null) {
     }
     if (focusedDay) show(2);
   }
+  function attachPayment(line, payment) {
+    if (line.nextElementSibling?.classList.contains("attachPayment"))
+      return;
+    const attach = add(line.parentElement, "div", null, "attachPayment");
+    line.after(attach);
+    const project = choiceField(
+      attach,
+      t("Проект", "Project"),
+      projectOptions(t("Выбрать проект", "Choose project")),
+      "",
+    );
+    button(attach, t("Привязать", "Attach"), () => {
+      if (!project.value) return;
+      payment.legacy.projectId = project.value;
+      attachProjectPayments(model);
+      refresh();
+    });
+    button(attach, t("Отмена", "Cancel"), () => attach.remove());
+  }
+  function acceptsTask(task) {
+    return (!reviewProject || projectFor(task)?.id === reviewProject) &&
+      (!reviewPerson || task.people?.includes(reviewPerson)) &&
+      (reviewMode === "all" || reviewMode === (task.done ? "done" : "task"));
+  }
+  let feedPayments = [];
+  function dayPayments(card, d, payments, tasks) {
+    const entries = payments.filter(payment => payment.date === d);
+    if (!entries.length) return;
+    const holder = add(card, "div", null, "dayPayments");
+    for (const payment of entries) {
+      if (payment.item && tasks.includes(payment.item)) continue;
+      const line = button(holder, "", () => {
+        if (payment.legacy) attachPayment(line, payment);
+        else if (payment.item) edit(payment.item, line);
+        else openProject(payment.project, line);
+      });
+      add(line, "span", payment.title);
+      add(line, "strong", (payment.planned ? "≈ " : "") + price(payment));
+    }
+    if (entries.length > 1) moneySummary(holder, entries);
+    if (!holder.childElementCount) holder.remove();
+  }
   function occupiedDays() {
-    const days = new Set();
+    const days = new Set(feedPayments.map(p => p.date));
     const today = localDate();
     for (const item of model.items) {
       if (item.type === "task") {
@@ -4529,14 +4577,14 @@ export async function openPlanner(store, lang, page = null) {
       [...days].filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date)),
     );
   }
-  function stream(parent, future, days) {
+  function stream(parent, future, days, range = null) {
     const list = add(parent, "div", null, "timeline");
     if (page) list.classList.add(future ? "upcoming" : "history");
     const end = shift(selected, 1);
     if (!page) days.add(end);
     const dates = [...days]
       .filter((d) =>
-        future ? d > selected && (page || d <= end) : d < selected,
+        range || (future ? d > selected && (page || d <= end) : d < selected),
       )
       .sort();
     if (!page || !future) dates.reverse();
@@ -4568,12 +4616,28 @@ export async function openPlanner(store, lang, page = null) {
           prepend ? list.firstElementChild : list.lastElementChild,
         );
     }
+    let lastMonth;
     appendBatch();
     function appendDay(d) {
+      if (range && reviewSize > 1 && monthKey(d) !== lastMonth) {
+        lastMonth = monthKey(d);
+        const heading = button(list, dateText(d, { month: "long", year: "numeric" }), () => {
+          reviewSize = 1;
+          reviewDate = d;
+          dialog.scrollTop = 0;
+          render();
+        });
+        heading.className = "monthLink";
+        moneySummary(list, range.payments.filter(op => monthKey(op.date) === lastMonth));
+      }
+      const visible = type => !range?.filteredView ||
+        range.matches.some(r => r.date === d && r.type === type);
       const items = model.items.filter(
-        (i) => i.type === "task" && i.slot === d,
+        (i) => i.type === "task" && i.slot === d && (!range || acceptsTask(i)),
       );
-      const plans = events(d);
+      const plans = events(d).filter(({p}) => !range ||
+        (!reviewProject && (!reviewPerson || p.people?.includes(reviewPerson)) &&
+          (reviewMode === "all" || reviewMode === "event")));
       const block = add(list, "div", null, "dayEntry");
       if (prepend) list.prepend(block);
       drop(block, d);
@@ -4581,10 +4645,11 @@ export async function openPlanner(store, lang, page = null) {
 
       const agenda = add(card, "div", null, "dayAgenda");
       dayAgenda(agenda, d, plans, items);
-      projectDeadlines(card, d);
-      if (page)
-        showProjectNotes(add(card, "div", null, "dailyProjectNotes"), d);
-      const parts = noteParts(d);
+      if (page) dayPayments(card, d, range?.payments || feedPayments, items);
+      if (visible("deadline")) projectDeadlines(card, d, range);
+      if (page && visible("note"))
+        showProjectNotes(add(card, "div", null, "dailyProjectNotes"), d, range);
+      const parts = visible("journal") ? noteParts(d) : [];
       parts.forEach((text, i) => {
         if (!text.trim()) return;
         const textBlock = add(card, "div", null, "dayText");
@@ -4618,7 +4683,7 @@ export async function openPlanner(store, lang, page = null) {
         excerpt.className = "excerpt";
         add(excerpt, "span", text);
       });
-      reflection(add(card, "div", null, "dayText"), d);
+      if (visible("reflection")) reflection(add(card, "div", null, "dayText"), d);
       composer(card, d);
     }
     if (!list.childElementCount) list.remove();
@@ -4656,46 +4721,62 @@ export async function openPlanner(store, lang, page = null) {
       updateStrip(d);
     }
   }
-  function feedWeek(parent, start, left) {
-    const week = add(parent, "div", null, "feedWeek");
-    week.hidden = true;
-    const bar = add(week, "div", null, "weekBar");
-    const range = button(
-      bar,
-      monthKey(start) === monthKey(shift(start, 6))
-        ? title.textContent
-        : [start, shift(start, 6)]
-            .map((d) => dateText(d, { day: "numeric", month: "short" }))
-            .join("–"),
-      () => {
-        plans.hidden = !plans.hidden;
-        range.setAttribute("aria-expanded", String(!plans.hidden));
-        if (!plans.hidden)
-          for (const field of plans.querySelectorAll("textarea"))
-            field.dispatchEvent(new Event("fit"));
-      },
-      t("Фокус дня, недели и месяца", "Day, week and month focus"),
-    );
-    range.setAttribute("aria-expanded", "false");
-    for (const [icon, label, offset] of [
-      ["previousWeek", t("Предыдущая неделя", "Previous week"), -7],
+  function feedCalendar(parent, left) {
+    const panel = add(parent, "div", null, "feedWeek");
+    panel.hidden = true;
+    const bar = add(panel, "div", null, "weekBar");
+    const heading = add(bar, "strong");
+    heading.setAttribute("aria-live", "polite");
+    let month;
+    for (const [icon, name, offset] of [
+      ["previousWeek", t("Предыдущий месяц", "Previous month"), -1],
       ["today", t("Сегодня", "Today"), 0],
-      ["nextWeek", t("Следующая неделя", "Next week"), 7],
+      ["nextWeek", t("Следующий месяц", "Next month"), 1],
     ]) {
-      const control = button(
-        bar,
-        "",
-        () => {
-          selectInFeed(offset ? shift(selected, offset) : localDate());
-          if (offset) quickBar.querySelector(".quickDate").click();
-        },
-        label,
-      );
-      control.setAttribute("aria-label", label);
+      const control = button(bar, "", () => {
+        if (offset) draw(monthAt(month, offset));
+        else selectInFeed(localDate());
+      }, name);
+      control.setAttribute("aria-label", name);
       glyph(control, icon);
     }
-    weekStrip(week, start);
-    const plans = add(week, "div", null, "weekFocus");
+    const grid = add(panel, "div", null, "strip");
+    function draw(first) {
+      month = first;
+      heading.textContent = dateText(first, {month:"long", year:"numeric"});
+      grid.replaceChildren();
+      const sunday = globalThis.planimo?.prefs?.firstDay === 0;
+      const start = (weekDay(year(first), day(year(first), first)) - (sunday ? 0 : 1)) % 7;
+      for (let i = 0; i < 7; i++)
+        add(grid, "small", dateText(shift(first, i - start), {weekday:"short"}));
+      const today = localDate();
+      for (let d = first, end = monthAt(first, 1); d < end; d = shift(d, 1)) {
+        const b = button(grid, String(+d.slice(-2)), () => {
+          if (occupiedDays().has(d)) selectInFeed(d);
+          else go(d);
+          if (drafts.has("quickTask")) focusEntry();
+        });
+        if (d === first) b.style.gridColumnStart = start + 1;
+        b.dataset.date = d;
+        b.setAttribute("aria-label", dateText(d, {dateStyle:"long"}));
+        b.setAttribute("aria-pressed", String(d === selected));
+        b.classList.toggle("active", d === selected);
+        if (d === today) b.setAttribute("aria-current", "date");
+        drop(b, d);
+        updateStrip(d);
+      }
+    }
+    panel.showMonth = () => draw(monthAt(selected));
+    const toggle = button(panel, t("Фокус дня, недели и месяца", "Day, week and month focus"), () => {
+      plans.hidden = !plans.hidden;
+      toggle.setAttribute("aria-expanded", String(!plans.hidden));
+      if (!plans.hidden)
+        for (const field of plans.querySelectorAll("textarea"))
+          field.dispatchEvent(new Event("fit"));
+    });
+    toggle.className = "focusToggle";
+    toggle.setAttribute("aria-expanded", "false");
+    const plans = add(panel, "div", null, "weekFocus");
     plans.hidden = true;
     const daily = add(plans, "div");
     add(daily, "h2", dateText(selected));
@@ -4861,13 +4942,13 @@ export async function openPlanner(store, lang, page = null) {
         : t("Запланируйте дело на месяц, а день выберите позже.", "Plan for the month and choose a day later."),
         [[t("Добавить задачу", "Add task"), focusEntry, "plus"]]);
   }
-  function collectionEntry() {
+  function collectionEntry(parent = quickBar) {
     const project = mode === "projects";
     const hint = project ? t("Новый проект", "New project")
       : horizon === "week" ? t("Добавить на неделю", "Add to week")
       : horizon === "month" ? t("Добавить на месяц", "Add to month")
       : t("Добавить на будущее", "Add for later");
-    const form = entry(quickBar, hint, text => {
+    const form = entry(parent, hint, text => {
       if (project) {
         const existing = allProjects().find(p => p.title.toLowerCase() === text.toLowerCase());
         if (existing) return openProject(existing);
@@ -4886,13 +4967,24 @@ export async function openPlanner(store, lang, page = null) {
       }
     }, project ? "newProject" : "periodTask");
     form.className = "collectionEntry";
-    form.querySelector("input").className = "message";
+    const input = form.querySelector("input");
+    input.className = "message";
     const save = form.querySelector("button");
+    if (parent !== quickBar) {
+      input.placeholder = t("Название проекта", "Project name");
+      input.setAttribute("aria-label", input.placeholder);
+      save.textContent = t("Создать проект", "Create project");
+      save.title = save.textContent;
+      const sync = () => save.disabled = !input.value.trim();
+      input.addEventListener("input", sync);
+      sync();
+      return;
+    }
     save.textContent = "";
     save.setAttribute("aria-label", hint);
     glyph(save, "plus");
   }
-  function quickHeader(start, left, timeline) {
+  function quickHeader(left, timeline) {
     quickBar.replaceChildren(pageTabs);
     quickBar.classList.remove("todayEntry", "showYear", "compactDraft");
     pageTabs.hidden = true;
@@ -4904,6 +4996,7 @@ export async function openPlanner(store, lang, page = null) {
           const show = panel.hidden;
           closeQuickMenus();
           if (show) {
+            panel.showMonth?.();
             panel.hidden = false;
             control.setAttribute("aria-expanded", "true");
             if (control.matches(":focus-visible"))
@@ -4924,7 +5017,7 @@ export async function openPlanner(store, lang, page = null) {
     }
 
     if (timeline) {
-      feedWeek(quickBar, start, left);
+      feedCalendar(quickBar, left);
       const short =
         selected === localDate()
           ? t("Сегодня", "Today")
@@ -4944,6 +5037,8 @@ export async function openPlanner(store, lang, page = null) {
         action.className = "sectionAction";
         glyph(action, "note");
       }
+    } else if (mode === "projects" && !allProjects().length) {
+      add(quickBar, "strong", t("Проекты", "Projects"), "sectionName");
     } else if (mode === "projects" || mode === "later") collectionEntry();
     else composer(quickBar, timeline ? selected : localDate(), null, true);
     if ((timeline && !focusedDay) || mode === "review") feedPeriods(quickBar);
@@ -5133,6 +5228,7 @@ export async function openPlanner(store, lang, page = null) {
     dialog.classList.toggle("reviewing", reviewing);
     dialog.classList.toggle("reading", mode === "reader");
     const timeline = mode === "stream";
+    feedPayments = page && (timeline || reviewing) ? moneyEntries(model, projectFor) : [];
     dialog.classList.toggle("streaming", timeline || (page && reviewing));
     dialog.classList.toggle("oneDay", timeline && focusedDay);
     const projectPage =
@@ -5142,7 +5238,7 @@ export async function openPlanner(store, lang, page = null) {
     if (page) {
       for (const b of tabs.children)
         b.setAttribute("aria-pressed", String(b.classList.contains("active")));
-      quickHeader(start, left, timeline || reviewing);
+      quickHeader(left, timeline || reviewing);
     } else if (timeline || projectPage || reviewing) {
       tabs.append(exitButton);
     } else header.append(exitButton);
@@ -5303,12 +5399,9 @@ export async function openPlanner(store, lang, page = null) {
     const agenda = timeline ? add(group, "div", null, "dayAgenda") : group;
     if (timeline) {
       drop(dayBlock, selected);
-      dayAgenda(
-        agenda,
-        selected,
-        events(selected),
-        model.items.filter((i) => i.type === "task" && i.slot === selected),
-      );
+      const tasksToday = model.items.filter(i => i.type === "task" && i.slot === selected);
+      dayAgenda(agenda, selected, events(selected), tasksToday);
+      if (page) dayPayments(group, selected, feedPayments, tasksToday);
     } else {
       appointments(agenda, events(selected), selected);
       tasks(agenda, selected);
@@ -6189,15 +6282,18 @@ button:active:not(:disabled){opacity:.68}
 [role=region].streaming .rail{padding:0}
 .feedWeek{margin:0 0 10px}
 .weekBar{display:flex;gap:2px;align-items:center;flex-wrap:wrap;margin-bottom:5px}
-.weekBar button{font:400 13px var(--ui);padding:6px 5px;color:var(--muted);border-radius:7px}
-.weekBar button:first-child{margin-right:auto;font-weight:600;color:var(--ink)}
-.weekBar button:not(:first-child){display:grid;place-items:center;width:30px;height:30px;padding:0}
+.weekBar button{color:var(--muted);border-radius:7px}
+.weekBar strong{margin-right:auto;padding-left:5px;color:var(--ink);font:600 14px/20px var(--ui)}
+.weekBar strong:first-letter{text-transform:uppercase}
+.weekBar button{display:grid;place-items:center;width:30px;height:30px;padding:0}
 .weekBar button:hover{background:var(--tabs-bg);color:var(--ink)}
-.weekBar button[aria-expanded=true]{background:var(--hover)}
-.feedWeek .strip{gap:4px}
-.feedWeek .strip button{padding:4px 0;border-radius:10px}
-.feedWeek .strip small{font:12px var(--ui);margin-bottom:2px}
-.feedWeek .strip strong{font:500 15px/18px var(--ui)}
+.feedWeek .strip{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px}
+.feedWeek .strip small{text-align:center;font:500 12px/24px var(--ui);color:var(--muted)}
+.feedWeek .strip button{position:relative;padding:0;height:34px;border-radius:8px;font:500 14px/20px var(--ui)}
+.feedWeek .strip button:hover{background:var(--hover)}
+.feedWeek .strip button:after{position:absolute;bottom:3px;left:calc(50% - 2px)}
+.feedWeek .focusToggle{margin-top:6px;padding:6px;color:var(--muted);font:500 13px/18px var(--ui)}
+.feedWeek .focusToggle:hover{color:var(--accent)}
 .feedWeek .strip button.active{background:var(--tabs-bg);color:var(--ink)}
 .feedWeek .strip button[aria-current]{color:var(--accent)}
 .feedWeek .strip button:after{margin-top:3px;background:transparent}
@@ -6341,7 +6437,7 @@ button:active:not(:disabled){opacity:.68}
 [role=region] dialog.taskMenu{width:min(228px,94vw);border-radius:12px;box-shadow:0 5px 22px #0002}
 [role=region] .taskMenu button{font:400 14px/20px var(--ui);border-radius:7px;padding:6px 10px}
 [role=region] .stamp .dayHeading{display:flex;align-items:baseline;justify-content:flex-start;gap:8px;padding:0;text-align:left;color:var(--ink);font:600 16px/24px var(--ui)}
-[role=region] .stamp .dayHeading time{font:600 17px/24px var(--ui);letter-spacing:-.015em;color:var(--ink);white-space:nowrap}
+[role=region] .stamp .dayHeading time{font:600 15px/22px var(--ui);letter-spacing:-.01em;color:var(--ink);white-space:nowrap}
 [role=region] .stamp .shortWeekday,[role=region] .stamp .relativeDay{font:400 13px/20px var(--ui);letter-spacing:0;color:var(--muted)}
 [role=region] .stamp .relativeDay{margin-left:auto}
 [role=region] .stamp time.today,[role=region] .stamp .today~.relativeDay{color:var(--accent)}
@@ -6583,6 +6679,12 @@ button:active:not(:disabled){opacity:.68}
 
 @container(max-width:360px){.quickBar .quickDate .glyph{display:none}.quickBar .quickTask .compose{margin-right:108px}.quickBar .quickTask .message{font-size:16px}}
 
+[role=region] .quickBar .sectionName{align-self:center;font:600 15px/22px var(--ui)}
+[role=region] .emptyView .collectionEntry{display:grid;gap:10px;width:min(100%,310px);padding:0;margin:12px 0 0;background:none;box-shadow:none}
+[role=region] .emptyView .collectionEntry .message{box-sizing:border-box;min-width:0;width:100%;background:var(--tabs-bg);border-radius:10px;height:42px;padding:0 12px}
+[role=region] .emptyView .collectionEntry .message:focus{outline:2px solid var(--accent);outline-offset:1px}
+[role=region] .emptyView .collectionEntry button{display:block;text-align:center;width:100%;height:40px;border-radius:10px;background:var(--accent);color:var(--paper);font:550 15px var(--ui)}
+[role=region] .emptyView .collectionEntry button:disabled{opacity:.5;cursor:default}
 [role=region] .emptyView {
   display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;
   padding:clamp(36px,10dvh,92px) 8px 32px;text-wrap:balance;
@@ -6625,7 +6727,7 @@ button:active:not(:disabled){opacity:.68}
 [role=region] .period .feedTask input[type=checkbox]{border-radius:50%}
 [role=region] .review{padding-top:0}
 [role=region] .reviewHeading{margin:12px 0 6px;gap:4px;flex-wrap:nowrap}
-[role=region] .reviewHeading h2{font:600 16px/22px var(--ui);text-wrap:balance}
+[role=region] .reviewHeading h2{font:600 15px/22px var(--ui);text-wrap:balance}
 [role=region] .reviewMonth{background:none;padding:0;box-shadow:none;margin-top:12px}
 [role=region] .monthDays{margin-bottom:8px}
 [role=region] .monthDays summary{display:flex;align-items:center;gap:8px;width:fit-content;list-style:none;cursor:pointer}
@@ -6664,13 +6766,13 @@ button:active:not(:disabled){opacity:.68}
 }
 [role=region].streaming{--dayFill:light-dark(#f0f2ed,#303531)}
 [role=region]:not(.writing) .editors .journalDetails{display:none}
-[role=region] .periodEntries{display:grid;gap:6px;margin-top:6px}
-[role=region] .periodEntries>button{display:grid;gap:3px;width:100%;min-width:0;text-align:left;padding:8px 10px;border-radius:10px;font:400 16px/22px var(--ui);color:var(--ink);overflow-wrap:anywhere}
-[role=region] .periodEntries small{display:block;opacity:1;color:var(--muted);font:500 13px/18px var(--ui)}
-[role=region] .periodEntries>button:is([data-type=journal],[data-type=reflection],[data-type=note]){background:var(--dayFill)}
-[role=region] .periodEntries>button:hover{background:var(--tabs-bg)}
-[role=region] .periodEntries>button[data-type=done]>small{color:var(--accent)}
-[role=region] .review .monthLink{font:600 17px/22px var(--ui)}
+[role=region] .dayPayments>button{display:flex;gap:12px;justify-content:space-between;align-items:baseline;width:100%;padding:6px 0;text-align:left;color:var(--ink);font:400 15px/21px var(--ui)}
+[role=region] .dayPayments>button span{overflow-wrap:anywhere}
+[role=region] .dayPayments>button strong{color:var(--ink);font-weight:500;white-space:nowrap}
+[role=region] .balanceGrid{background:var(--dayFill,var(--tabs-bg));padding:10px 12px;border-radius:10px;gap:8px;margin:10px 0}
+[role=region] .balanceGrid>div{flex:1 1 auto}
+[role=region] .balanceGrid strong{font-size:15px}
+[role=region] .review .monthLink{font:600 15px/22px var(--ui)}
 [role=region] .reviewHeading h2{min-width:0;flex:1}
 [role=region] .reviewHeading>div{display:flex;flex:none}
 [role=region] .dock[data-date] .composerTools{gap:4px}
