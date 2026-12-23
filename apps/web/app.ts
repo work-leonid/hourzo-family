@@ -1,8 +1,7 @@
 import { familyAvatars } from "../../shared/avatars.js";
 import { installClearance } from "./clearance.js";
 import {securityUI} from "./security.js";
-import { bindDialog } from "../../shared/dialog.js";
-import { city, cityOptions, deviceCity } from "../../shared/clock.js";
+import { node, select, calendarPreferences, mountSettings, settingsChoices } from "./calendar-settings.ts";
 type Role = "owner" | "admin" | "member" | "viewer";
 type Family = { name: string; id: string; role: Role };
 type Prefs = {
@@ -10,6 +9,7 @@ type Prefs = {
   view?: number;
   zone?: string;
   firstDay?: number;
+  currency?: string;
 };
 type Me = {
   id: string;
@@ -88,18 +88,6 @@ async function request<T = any>(
     );
   return res.json();
 }
-function node<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  parent: HTMLElement,
-  text = "",
-  cls = "",
-) {
-  const n = document.createElement(tag);
-  n.textContent = text;
-  n.className = cls;
-  parent.append(n);
-  return n;
-}
 function button(
   parent: HTMLElement,
   label: string,
@@ -129,18 +117,6 @@ function input(parent: HTMLElement, label: string, type = "text") {
   n.required = true;
   n.maxLength = type === "email" ? 254 : 40;
   return n;
-}
-function select(
-  parent: HTMLElement,
-  title: string,
-  options: Record<string, string>,
-  active?: string,
-) {
-  const label = node("label", parent, title);
-  const list = node("select", label);
-  for (const [value, text] of Object.entries(options))
-    list.add(new Option(text, value, false, value === active));
-  return list;
 }
 function submit(parent: HTMLElement, name: string, fn: () => Promise<void>) {
   const b = node("button", parent, name, "primary");
@@ -704,39 +680,7 @@ function settings(me: Me, f: Family, details: Details) {
     { en: "English", ru: "Русский" },
     lang,
   );
-  const zone = select(
-    prefs,
-    t("Show time in", "Показывать время"),
-    {
-      auto:
-        t("On this device", "Как на устройстве") +
-        " · " +
-        city(deviceCity(), lang),
-      ...cityOptions(lang, me.prefs.zone),
-    },
-    me.prefs.zone || "auto",
-  );
-  node(
-    "small",
-    prefs,
-    t(
-      "When travelling, use device time to see your local time alongside the event city. Dates stay as planned.",
-      "В поездках выберите «Как на устройстве». Рядом со временем в городе события появится местное. Даты планов сохранятся.",
-    ),
-  );
-  const row = node("div", prefs, "", "row");
-  const view = select(
-    row,
-    t("Default view", "Вид"),
-    { 0: t("Year", "Плакат"), 1: t("Seasons", "Сезоны") },
-    String(me.prefs.view || 0),
-  );
-  const day = select(
-    row,
-    t("Week starts", "Начало недели"),
-    { 1: t("Monday", "Понедельник"), 0: t("Sunday", "Воскресенье") },
-    String(me.prefs.firstDay ?? 1),
-  );
+  const { zone, view, day, currency } = calendarPreferences(prefs, me.prefs, lang, t);
   const status = node("small", prefs);
   status.setAttribute("role", "status");
   let saved = Array.from(prefs.querySelectorAll("select"), (el) => el.value);
@@ -751,6 +695,7 @@ function settings(me: Me, f: Family, details: Details) {
       zone: zone.value,
       view: +view.value,
       firstDay: +day.value,
+      currency: currency.value,
     };
     saveFailed = false;
     status.setAttribute("role", "status");
@@ -767,6 +712,7 @@ function settings(me: Me, f: Family, details: Details) {
         saveFailed = true;
         prefs.querySelectorAll("select").forEach((el, i) => {
           el.value = saved[i];
+          el.dispatchEvent(new Event("refresh-choice"));
         });
         status.textContent = t(
           "Couldn’t save. Previous settings restored.",
@@ -1007,6 +953,7 @@ async function init() {
   }
   sessionStorage.removeItem("hourzoPair");
   if (query.has("settings")) {
+    settingsChoices(root, document.body, t);
     window.onkeydown = (e) => {
       if (e.key === "Escape" && !e.isComposing) closeSettings();
     };
@@ -1041,109 +988,16 @@ async function init() {
   ]);
   document.body.className = viewer ? "viewer" : "";
   document.body.innerHTML = html;
-  // Isolate the settings forms from the calendar's global form and grid styles.
-  const host = node("div", document.body);
-  const shadow = host.attachShadow({ mode: "open" });
-  const style = document.createElement("style");
-  const sheet = document.querySelector<HTMLLinkElement>(
-    'link[href="/app.css"]',
-  )!.sheet!;
-  style.textContent = Array.from(sheet.cssRules, (r) => r.cssText).join("\n");
-  const dialog = document.createElement("dialog");
+  const {dialog, account} = mountSettings(root, t, () => settings(me, f, details), closeSettings);
   settingsDialog = dialog;
-  dialog.className = "settings-dialog";
-  dialog.setAttribute("aria-label", t("Family settings", "Семья и настройки"));
-  shadow.append(style, dialog);
-  dialog.append(root);
-  bindDialog(dialog, closeSettings);
-  dialog.onclose = () => {
-    if (!dialog.open) root.replaceChildren();
-  };
-  const account = () => {
-    document.querySelector<HTMLElement>("#options")!.hidden = true;
-    settings(me, f, details);
-    dialog.showModal();
-    dialog.scrollTop = 0;
-  };
-  document.querySelector<HTMLElement>("#account")!.onclick = account;
-  const logo = document.querySelector("h1")!;
-  logo.textContent = "Hourzo";
-
-  const link = node("button", document.querySelector(".brand")!, "", "profile");
-  link.title = t("Family settings", "Семья и настройки");
-  link.setAttribute("aria-haspopup", "dialog");
-  link.innerHTML =
-    '<svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M10 2h4l.7 2.7 1.6.7 2.4-1.4 2.8 2.8-1.4 2.4.7 1.6 2.2.6v3.2l-2.5.7-.7 1.5 1.2 2.1-2.6 2.6-2.3-1.3-1.5.6-.6 2.2h-4l-.6-2.2-1.5-.6-2.3 1.3L3 18.9l1.2-2.1-.7-1.5-2.5-.7v-3.2l2.2-.6.7-1.6-1.4-2.4L5.3 4l2.4 1.4 1.6-.7Z"/><circle cx="12" cy="12.5" r="3.6"/></svg>';
-  link.setAttribute("aria-label", t("Family settings", "Семья и настройки"));
-  link.onclick = account;
   if(f.role==="owner"||f.role==="admin")joinNotices(api,account,dialog);
   const more = document.querySelector<HTMLButtonElement>("#more")!;
   more.disabled = true;
   await import("/" + lang + ".js");
   more.disabled = false;
   if (session) {
-    const wishes = session.wishes;
-    const nav = document.querySelector("header nav")!;
-    const label = t("Wishes", "Желания");
-    const launch = node("button", nav as HTMLElement, label);
-    launch.id = "wishes";
-    const options = document.querySelector<HTMLElement>("#options")!;
-    if (!viewer) {
-      const planner = node("button", options, t("Personal planner", "Ежедневник"));
-      planner.id = "planner";
-      document.querySelector("#ideas")!.before(planner);
-      planner.onclick = async () => {
-        options.hidden = true;
-        planner.disabled = true;
-        try {
-          const { openPlanner } = await import("./planner.js");
-          await openPlanner(wishes, lang);
-        } catch {
-          alert(t("Cannot open your personal planner. Check device access.", "Не удалось открыть ежедневник. Проверьте доступ устройства к личным данным."));
-        } finally { planner.disabled = false; }
-      };
-    }
-    const shortcut = node("button", options, label);
-    shortcut.id = "wishShortcut";
-    document.querySelector("#ideas")!.before(shortcut);
-    const module = import("./wishes.js");
-    let leave: (() => void) | undefined;
-    let pending = false;
-    const route = () => new URL(location.href).searchParams.get("view") === "wishes";
-    function setRoute(active: boolean, push = false) {
-      const url = new URL(location.href);
-      if (active) url.searchParams.set("view","wishes");
-      else url.searchParams.delete("view");
-      if (push) history.pushState(history.state, "", url);
-      else history.replaceState(history.state, "", url);
-    }
-    const openWishes = async (eventId?: string, fromHistory = false) => {
-      if (leave || pending) return;
-      options.hidden = true;
-      pending = true;
-      try {
-        const board = await module;
-        if (!eventId && !fromHistory) setRoute(true, true);
-        const onExit = () => {
-          leave = undefined;
-          if (!eventId && route()) setRoute(false);
-          launch.removeAttribute("aria-current");
-        };
-        if (!eventId) launch.setAttribute("aria-current", "page");
-        leave = board.openWishes(wishes, me.id, details.members, viewer, t,
-          Number(document.querySelector<HTMLSelectElement>("#year")!.value),eventId,
-          onExit);
-      } catch {
-        alert(t("Could not load wishes. Try again.", "Не удалось открыть желания. Попробуйте ещё раз."));
-      } finally { pending = false; }
-    };
-    nav.querySelectorAll("button:not(#wishes)").forEach(button =>
-      button.addEventListener("click", () => leave?.(), true));
-    launch.onclick = shortcut.onclick = () => openWishes();
-    window.addEventListener("popstate", () => route() ? openWishes(undefined, true) : leave?.());
-    Object.assign(Reflect.get(globalThis, "planimo"), {openWishes});
-    module.then(board => board.prepareWishes(wishes));
-    if (route()) await openWishes(undefined, true);
+    const { workspaceNav } = await import("./workspace-nav.js");
+    await workspaceNav({ store: session.wishes, uid: me.id, members: details.members, viewer, lang });
   }
 }
 init().catch(handle);

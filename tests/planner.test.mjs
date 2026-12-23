@@ -89,3 +89,28 @@ test("calendar additions only save the confirmed event, with date and time", asy
   assert.deepEqual(saved, plan);
   assert.equal(next.records[0].year, 2027);
 });
+
+test("inline calendar edits keep the id, respect permissions and preserve other family changes", async () => {
+  const plan = { id: crypto.randomUUID(), name: "Dinner", a: 30, b: 30,
+    c: 1, kind: 0, time: "17:00", timeZone: "Asia/Baku", note: "New note" };
+  let current = { revision: 1, records: [{ year: 2027, plan }], history: [] };
+  const session = {
+    device: { info: { uid: "user" } },
+    load: async () => current,
+    store: async (_, doc) => {
+      current = doc;
+    },
+  };
+  const original = { ...plan, note: "Old note" };
+  const save = (viewer) => wishStore(session, viewer).editFamilyEvent(2027, original, "Lunch", "");
+  await assert.rejects(save(true), /Read only/);
+  await save(false);
+  assert.equal(current.records.length, 1);
+  const updated = current.records[0].plan;
+  assert.equal(updated.id, plan.id);
+  assert.equal(updated.name, "Lunch");
+  assert.equal(updated.note, "New note");
+  assert.equal(updated.timeZone, undefined);
+  assert.equal(updated.time, undefined);
+  await assert.rejects(save(false), { status: 409 });
+});

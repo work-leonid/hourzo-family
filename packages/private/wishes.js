@@ -4,7 +4,7 @@ import {
   connect,
   removeItem,
 } from "../../shared/workspace.js";
-import { modify } from "./document.js";
+import { modify, readYear } from "./document.js";
 import { seal, unseal, loadDevice } from "./device.js";
 
 // Shared wishes travel with the encrypted family document. Personal wishes
@@ -240,5 +240,25 @@ export function wishStore(
     await session.store("save", next);
     return next;
   }
-  return { load, change, respond, syncDevices, recover, replaceRecovery, savePlanner, addFamilyEvent };
+  async function editFamilyEvent(year, previous, name, time) {
+    if (viewer) throw Error("Read only");
+    const doc = await session.load();
+    const plan = readYear(doc, year).plans.find((p) => p.id === previous.id);
+    // Keep independent edits to notes and participants. Never recreate a deleted plan.
+    if (!plan || ["name","time","timeZone","a","b","annual","weekdays"].some(
+      key => JSON.stringify(plan[key]) !== JSON.stringify(previous[key])
+    )) throw conflict();
+    const updated = { ...plan, name };
+    if (time) updated.time = time;
+    else {
+      delete updated.time;
+      delete updated.timeZone;
+    }
+    const next = modify(doc, year, {
+      format: 3, revision: doc.revision, remove: [], upsert: [updated],
+    }, actor);
+    await session.store("save", next);
+    return next;
+  }
+  return { load, change, respond, syncDevices, recover, replaceRecovery, savePlanner, addFamilyEvent, editFamilyEvent };
 }

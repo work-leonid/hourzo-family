@@ -12,6 +12,7 @@ import {
   el,
   months,
   D,
+  iso,
   date,
   place,
   year,
@@ -30,7 +31,7 @@ import {
   describe,
 } from "./common.js";
 import { endPreview, planHeight } from "./drag.js";
-import { mark, closeAgenda, calendarDays, showAgenda } from "./agenda.js";
+import { drawCalendarDate, refreshPinnedDate, mark, closeAgenda, calendarDays, showAgenda, agendaTasks, taskCaption, openPlannerDay } from "./agenda.js";
 import { refreshOptions, visible, selected } from "./filters.js";
 import { historyStack } from "./storage.js";
 import { topic, schoolPeriod } from "../shared/events.js";
@@ -43,8 +44,8 @@ function transition() {
         : board;
     surface.animate(
       [
-        { opacity: 0.55, transform: "translateY(4px)" },
-        { opacity: 1, transform: "translateY(0)" },
+        { opacity: 0.75 },
+        { opacity: 1 },
       ],
       { duration: 170, easing: "ease-out" },
     );
@@ -59,7 +60,7 @@ function jump(m, n = 1) {
   transition();
   $("#scroll").scrollLeft = 0;
 }
-document.querySelectorAll("nav button:not(#wishes)").forEach(
+document.querySelectorAll("header nav button:not(#wishes,#planner)").forEach(
   (b, i) =>
     (b.onclick = () => {
       state.view = i;
@@ -74,6 +75,14 @@ document.querySelectorAll("nav button:not(#wishes)").forEach(
 const seasonOf = month => ["winter", "spring", "summer", "autumn"][Math.floor(((month + 1) % 12) / 3)];
 const seasonIcons = { winter: "❄️", spring: "🌱", summer: "☀️", autumn: "🍂" };
 
+const seasons = [
+  [0, 2, "Зима"],
+  [2, 5, "Весна"],
+  [5, 8, "Лето"],
+  [8, 11, "Осень"],
+  [11, 12, "Зима"],
+];
+
 function render() {
   endPreview();
   closeAgenda();
@@ -84,7 +93,7 @@ function render() {
   state.rows = [];
   $("#undo").disabled = !historyStack.length;
   document
-    .querySelectorAll("nav button:not(#wishes)")
+    .querySelectorAll("header nav button:not(#wishes,#planner)")
     .forEach((b, i) => b.classList.toggle("on", i === state.view));
   const wide = state.focus;
   if (mobile.matches && !state.printing && (!wide || state.count === 1)) {
@@ -97,7 +106,7 @@ function render() {
         }),
       );
       const url = new URL(location.href);
-      if (url.searchParams.has("month")) {
+      if (url.searchParams.has("month") || (globalThis.planimo && wide)) {
         if (wide) url.searchParams.set("month", state.start);
         else url.searchParams.delete("month");
         if (url.href !== location.href)
@@ -205,6 +214,7 @@ function render() {
       }
       if (!axis && d <= b) {
         cell.dataset.day = d;
+        cell.dataset.date = iso(d);
         if (wide) cell.dataset.season = seasonOf(day.getMonth());
         if (
           year === now.getFullYear() &&
@@ -230,13 +240,7 @@ function render() {
     months.forEach((name, i) => row(i, i + 1, name));
   } else if (wide) row(state.start, state.start + state.count, "");
   else
-    [
-      [0, 2, "Зима"],
-      [2, 5, "Весна"],
-      [5, 8, "Лето"],
-      [8, 11, "Осень"],
-      [11, 12, "Зима"],
-    ].forEach((args) => row(...args));
+    seasons.forEach((args) => row(...args));
   paint(state.plans);
 }
 function marker(p) {
@@ -336,12 +340,93 @@ function modes(list) {
   return free;
 }
 const ruler = document.createElement("canvas").getContext("2d");
+// A private read-only projection. Never add tasks to state.plans, exports or print.
+let personalTasks = [],
+  taskSignature = "[]",
+  taskRevision = 0;
+if (globalThis.planimo && !globalThis.planimo.viewer) {
+  globalThis.planimo.setPlannerTasks = (items) => {
+    const next = items
+      .filter(
+        (item) =>
+          item.type === "task" &&
+          typeof item.slot === "string" &&
+          item.slot.startsWith(year + "-") &&
+          /^\d{4}-\d{2}-\d{2}$/.test(item.slot),
+      )
+      .map(({ id, slot, title, done, time, part, people, cadence }) => ({
+        id,
+        slot,
+        title,
+        done,
+        time,
+        part,
+        people,
+        cadence,
+      }));
+    const signature = JSON.stringify(next);
+    if (signature === taskSignature) return;
+    taskSignature = signature;
+    personalTasks = next;
+    taskRevision++;
+    if (state.rows.length && !state.drag) paint(state.plans);
+  };
+}
+function tasksByDay() {
+  const days = agendaTasks;
+  days.clear();
+  if (state.printing || state.big || state.onlyImportant || selected[0] >= 0)
+    return days;
+  for (const item of personalTasks) {
+    if (!forPeople(item, state.who) || (state.hideRepeats && item.cadence))
+      continue;
+    if (!days.has(item.slot)) days.set(item.slot, []);
+    days.get(item.slot).push(item);
+  }
+  return days;
+}
+function taskMarkers(track, a, b, n, days, top, cellWidth) {
+  let height = 0;
+  for (let d = a; d <= b && days.size; d++) {
+    const date = iso(d),
+      tasks = days.get(date);
+    if (!tasks) continue;
+    const pending = tasks.filter((task) => !task.done);
+    const first = pending[0] || tasks[0];
+    const button = place(
+      action(track, "", () => openPlannerDay(d)),
+      d - a,
+      n,
+    );
+    button.className = "plannerTasks";
+    button.dataset.date = date;
+    button.classList.toggle("complete", !pending.length);
+    button.style.top = top + "px";
+    button.dataset.day = d;
+    button.setAttribute(
+      "aria-label",
+      dayLabel(d) + " · " + tasks.map(taskCaption).join(", "),
+    );
+    el(
+      button,
+      "taskCount",
+      pending.length ? String(pending.length) : "✓",
+      "span",
+    );
+    if (cellWidth >= 76) el(button, "taskSummary", first.title, "span");
+    height = 21;
+  }
+  return height;
+}
+
 function paint(list, dirty) {
   board.classList.toggle("big", state.big);
   $("#mobileDays").classList.toggle("big", state.big);
   if (assignTones(list)) dirty = null;
   const free = modes(list);
+  const tasks = tasksByDay();
   const filterKey = JSON.stringify([
+    taskRevision,
     state.compare,
     state.big,
     state.who,
@@ -392,7 +477,7 @@ function paint(list, dirty) {
     }
     if (dirty) for (let d = a; d <= b; d++) calendarDays.delete(d);
     track.style.setProperty("--plan-height", planHeight(wide) + "px");
-    track.querySelectorAll(".bar,.extra").forEach((x) => x.remove());
+    track.querySelectorAll(".bar,.extra,.plannerTasks").forEach((x) => x.remove());
     const overflow = new Map(),
       limit =
         (wide ? 8 : state.view ? 3 : 2) + (state.compare !== null ? 3 : 0);
@@ -559,7 +644,8 @@ function paint(list, dirty) {
     });
     series = Math.min(series, limit);
     bg = Math.min(bg, limit);
-    const top = wide && state.count === 1 ? 26 : wide || state.view ? 55 : 1;
+    const header = wide && state.count === 1 ? 26 : wide || state.view ? 55 : 1;
+    const top = header + taskMarkers(track, a, b, n, tasks, header, width / n);
     const step = state.big ? planHeight(wide) + 4 : wide ? 40 : 25;
     const bottom = bg
       ? (bg - 1) * 19 +
@@ -620,15 +706,55 @@ function paint(list, dirty) {
         (x) => (x.style.top = offset + Number(x.dataset.lane) * step + "px"),
       );
   }
-  renderMobile(free);
+  refreshPinnedDate();
+  renderMobile(free, tasks);
   if (list === state.plans) window.dispatchEvent(new Event("hourzo-painted"));
 }
-function renderMobile(free) {
+window.addEventListener("hourzo-day-ready", () => {
+  if (state.rows.length && mobile.matches) renderMobile(new Set(), agendaTasks);
+});
+// On a phone a quarter has too many columns to select individual days.
+// Keep the seasonal overview and open the full month for date selection.
+function seasonMonths(root, tasks) {
+  root.classList.add("seasonOverview");
+  const sunday = globalThis.planimo.prefs.firstDay === 0;
+  for (const [from, to, label] of seasons) {
+    const group = el(root, "seasonMonths");
+    group.dataset.season = seasonOf(from);
+    el(group, "", label, "h2");
+    for (let m = from; m < to; m++) {
+      const month = action(group, months[m], () => jump(m));
+      const strip = el(month, "monthMap", "", "span");
+      strip.setAttribute("aria-hidden", "true");
+      const names = new Set();
+      for (let d = D(m); d < D(m + 1); d++) {
+        const dot = el(strip, "", "", "i");
+        if (d === D(m)) dot.style.gridColumnStart = ((weekday(d) - (sunday ? 0 : 1)) % 7) + 1;
+        const events = calendarDays.get(d) || [];
+        const items = tasks.get(iso(d)) || [];
+        for (const {id} of events) names.add(state.plans[id].name);
+        for (const item of items) names.add(item.title);
+        if (events.length || items.length) dot.classList.add("busy");
+        if (year === now.getFullYear() && d === today()) dot.classList.add("now");
+      }
+      if (names.size) {
+        month.title = [...names].join(" · ");
+        month.setAttribute("aria-description", month.title);
+      }
+    }
+  }
+}
+function renderMobile(free, tasks) {
   const root = $("#mobileDays");
   const grid = $("#mobileMonth"),
     add = $("#quickAdd");
+  const editing = root.querySelector(".dayInput:focus");
   root.replaceChildren();
   grid.replaceChildren();
+  root.classList.remove("seasonOverview","calendarDay");
+  if (mobile.matches && !state.printing && state.view && !state.focus &&
+      globalThis.planimo?.drawCalendarDay && !state.free && state.compare === null && !state.big)
+    return seasonMonths(root, tasks);
   if (!mobile.matches || state.printing || !state.focus || state.count !== 1)
     return;
   grid.dataset.season = seasonOf(state.start);
@@ -650,6 +776,7 @@ function renderMobile(free) {
         e,
       );
   }
+  const drawDay = globalThis.planimo?.drawCalendarDay;
   function select(d) {
     grid
       .querySelector('[aria-pressed="true"]')
@@ -658,14 +785,22 @@ function renderMobile(free) {
       .querySelector('[data-day="' + d + '"]')
       .setAttribute("aria-pressed", "true");
     state.mobileDay = d;
+    if (drawDay) return drawCalendarDate(root,d);
     add.textContent = "＋ " + fmt(d);
     add.setAttribute("aria-label", "＋ Добавить событие" + " · " + dayLabel(d));
     add.onclick = (e) => create(d, e);
   }
   for (let d = first; d < end; d++) {
     const items = calendarDays.get(d) || [];
+    const daily = tasks.get(iso(d));
     const open = (e) => {
       select(d);
+      if (drawDay) {
+        root.querySelector(".dateActions")?.scrollIntoView({block:"nearest"});
+        return;
+      }
+      if (daily && (e.target.closest(".mobileTask") || (!items.length && !e.target.closest(".plus"))))
+        return globalThis.planimo.openPlanner(iso(d));
       if (items.length && !e.target.closest(".plus")) showAgenda(d, e, true);
       else create(d, e);
     };
@@ -674,7 +809,8 @@ function renderMobile(free) {
     cell.setAttribute("aria-pressed", "false");
     cell.setAttribute(
       "aria-label",
-      dayLabel(d) + " · " + countText(items.length),
+      dayLabel(d) + " · " + countText(items.length) +
+        (daily?.length ? " · " + daily.map(taskCaption).join(", ") : ""),
     );
     if (d === first)
       cell.style.gridColumnStart = ((weekday(d) - (sunday ? 0 : 1)) % 7) + 1;
@@ -683,9 +819,11 @@ function renderMobile(free) {
       cell.setAttribute("aria-current", "date");
     el(cell, "", date(d).getDate(), "span");
     const marks = el(cell, "marks");
+    if (daily) el(marks,"taskDot","","i");
     items.slice(0, 3).forEach(({ id }) => {
       el(marks, "", "", "i").style.background = eventColors(state.plans[id])[2];
     });
+    if (drawDay) continue;
     const row = action(root, "", open);
     row.dataset.day = d;
     if (free.has(d)) row.classList.add("available");
@@ -715,11 +853,23 @@ function renderMobile(free) {
         if (p.a <= d && p.b >= d && segments(p, d, d, state.plans).length)
           el(list, "mobileReference", "↔ " + displayName(p), "span");
       }
+    for (const task of daily || []) el(list, "mobileTask", taskCaption(task), "span");
     if (!list.childElementCount && !free.has(d) && !isToday)
       row.classList.add("empty");
     el(row, "plus", "+");
     if (year === now.getFullYear() && d === D(now.getMonth(), now.getDate()))
       row.classList.add("today");
+  }
+  if (drawDay) {
+    if (state.mobileDay >= first && state.mobileDay < end) select(state.mobileDay);
+    else if (year === now.getFullYear() && state.start === now.getMonth()) select(today());
+    else drawDay(root, null);
+    if (editing) {
+      const input = root.querySelector(".dayInput");
+      input?.focus({preventScroll:true});
+      input?.setSelectionRange(editing.selectionStart, editing.selectionEnd);
+    }
+    return;
   }
   const toggle = action(root, "", () => {
     state.allDays = !state.allDays;

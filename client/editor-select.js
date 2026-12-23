@@ -1,9 +1,11 @@
 // One floating list for all the editor's selects. Native options remain the
 // source of truth for values, translations and the existing change handlers.
 export function createEditorSelects(form, panel, { empty, mobile }) {
-  const search = panel.querySelector("input");
-  const list = panel.querySelector("#choiceList");
+  const search = panel.querySelector("input") || document.createElement("input");
+  const list = panel.querySelector("#choiceList, [data-choice-list]");
   let active;
+  const controller = new AbortController();
+  const { signal } = controller;
 
   function close(restoreFocus = false) {
     if (!active) return;
@@ -45,7 +47,7 @@ export function createEditorSelects(form, panel, { empty, mobile }) {
     const query = search.value.trim().toLowerCase();
     list.replaceChildren();
     for (const option of select.options) {
-      if (!option.text.toLowerCase().includes(query)) continue;
+      if (option.hidden || !option.text.toLowerCase().includes(query)) continue;
       const item = document.createElement("button");
       item.type = "button";
       item.textContent = option.text;
@@ -56,6 +58,7 @@ export function createEditorSelects(form, panel, { empty, mobile }) {
       item.disabled = option.disabled;
       item.setAttribute("aria-pressed", String(option.selected));
       item.onclick = () => {
+        if (option.selected) return close(true);
         select.value = option.value;
         close(true);
         select.dispatchEvent(new Event("change", { bubbles: true }));
@@ -69,6 +72,11 @@ export function createEditorSelects(form, panel, { empty, mobile }) {
   }
 
   function attach(select, { placeholder, compact = false, icons, fullRow, id = select.id + "Button" } = {}) {
+    if (placeholder && !search.parentNode) {
+      search.type = "search";
+      search.autocomplete = "off";
+      panel.prepend(search);
+    }
     const button = document.createElement("button");
     button.type = "button";
     button.id = id;
@@ -130,10 +138,10 @@ export function createEditorSelects(form, panel, { empty, mobile }) {
   };
   form.addEventListener("click", (event) => {
     if (!event.target.closest(".editorSelect") && !event.composedPath().includes(panel)) close();
-  }, true);
-  form.addEventListener("scroll", position);
-  window.addEventListener("resize", position);
-  window.visualViewport?.addEventListener("resize", position);
-  window.visualViewport?.addEventListener("scroll", position);
-  return { attach, close };
+  }, { capture: true, signal });
+  form.addEventListener("scroll", position, {signal});
+  window.addEventListener("resize", position, {signal});
+  window.visualViewport?.addEventListener("resize", position, {signal});
+  window.visualViewport?.addEventListener("scroll", position, {signal});
+  return { attach, close, destroy() { close(); controller.abort(); } };
 }

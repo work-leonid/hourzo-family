@@ -127,6 +127,7 @@ function familyButtons(root, values, filter = false) {
   update();
 }
 $("#overview").onclick = () => {
+  $("#options").hidden = true;
   state.big = !state.big;
   $("#overview").setAttribute("aria-pressed", state.big);
   redraw();

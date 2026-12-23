@@ -70,6 +70,9 @@ function save(before) {
 // A merge includes every edit queued so far. Older snapshots must never
 // run against the new baseline, or they could undo incoming changes.
 let generation = 0;
+function notifyCalendar() {
+  window.dispatchEvent(new CustomEvent("hourzo-calendar", {detail:{year,plans:state.plans}}));
+}
 function enqueue(snapshot) {
   const queued = generation;
   waiting++;
@@ -114,6 +117,7 @@ async function persist(snapshot, retries) {
   if (!res.ok) throw Error();
   revision = (await res.json()).revision;
   saved = snapshot;
+  notifyCalendar();
   if (draft) await draft(year, null).catch(() => {});
 }
 
@@ -229,8 +233,10 @@ async function init(familyButtons) {
       } catch {}
     }
     const month = Number(query.get("month") ?? savedView?.month);
-    state.focus = ![0, 1].includes(savedView?.overview);
-    if (!state.focus) state.view = savedView.overview;
+    // Wide enough for the complete poster. Open a month only on explicit navigation.
+    const poster = globalThis.planimo && innerWidth >= 600 && !query.has("month");
+    state.focus = !poster && ![0, 1].includes(savedView?.overview);
+    if (!state.focus) state.view = savedView?.overview ?? 0;
     state.count = 1;
     state.start =
       Number.isInteger(month) && month >= 0 && month < 12
@@ -299,7 +305,13 @@ $("#undo").onclick = () => {
 
 function startApp(views) {
   ({ render, refreshPlans } = views);
-  init(views.familyButtons).then(() => {
+  const initialized = init(views.familyButtons);
+  if (globalThis.planimo) globalThis.planimo.calendarSaved = async () => {
+    await initialized;
+    await pending;
+    if (failed || offline) throw Error("Calendar not synced");
+  };
+  initialized.then(() => {
     if (localFile) return;
     const ready = () =>
       !failed &&
@@ -327,6 +339,7 @@ function startApp(views) {
           revision = data.revision;
           historyStack = [];
           render();
+          notifyCalendar();
         }
       } catch {}
     }
@@ -364,7 +377,7 @@ function startApp(views) {
           setTimeout(connect, 5000);
         };
       }
-      connect();
+      if (!globalThis.planimo.preview) connect();
       setInterval(flush, 400);
       setInterval(sync, 60000);
       document.addEventListener("visibilitychange", sync);

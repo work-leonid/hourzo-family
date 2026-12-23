@@ -4,7 +4,12 @@
 body {
   --tabs-bg: light-dark(oklch(0.947 0.007 116), oklch(0.255 0.006 116));
   --tabs-text: light-dark(oklch(0.53 0.009 139), oklch(0.819 0.008 139));
-  --tab-active-bg: light-dark(white, #242824);
+  --tab-active-bg: light-dark(white, #414541);
+  --tab-font: 400 13px -apple-system,BlinkMacSystemFont,Arial,sans-serif;
+  --tab-padding: 6px 11px;
+  --tab-radius: 7px;
+  --tabs-radius: 10px;
+  --tabs-inset: 2px;
   --tab-active-text: light-dark(#1d3028,#eee);
   --tab-shadow: 0 1px 4px #0002;
   margin: 0;
@@ -64,15 +69,15 @@ button:disabled {
 }
 nav {
   background: var(--tabs-bg);
-  border-radius: 10px;
-  padding: 4px;
-  gap: 2px;
+  border-radius: var(--tabs-radius);
+  padding: var(--tabs-inset);
+  gap: var(--tabs-inset);
   color: var(--tabs-text);
 }
 nav .on {
-  background: light-dark(oklch(1.0 0.0 0), oklch(0.19 0.0 0));
-  color: light-dark(oklch(0.252 0.0 0), oklch(0.94 0.0 0));
-  box-shadow: 0 1px 4px light-dark(oklch(0.0 0.0 0 / 0.133), oklch(0.0 0.0 0 / 0.133));
+  background:var(--tab-active-bg);
+  color:var(--tab-active-text);
+  box-shadow:var(--tab-shadow);
 }
 .tools {
   gap: 0;
@@ -337,12 +342,10 @@ form .on,
   }
 }
 
-nav {
-  padding: 2px;
-}
 nav button {
-  padding: 6px 11px;
-  font-size: 13px;
+  padding: var(--tab-padding);
+  font: var(--tab-font);
+  border-radius: var(--tab-radius);
 }
 #scope {
   padding: 0 12px;
@@ -778,8 +781,8 @@ form {
 .brand {
   gap: 8px;
 }
-#year {
-  font: italic 22px Georgia;
+:is(#year,#yearButton) {
+  font: 500 14px/20px system-ui,sans-serif;
   color: light-dark(oklch(0.492 0.017 158), oklch(0.846 0.015 158));
   border: 0;
   background: none;
@@ -835,13 +838,6 @@ form {
 .familyPicker .wholeFamily[aria-pressed=true] {
   background:var(--control-accent);
   color:var(--control-on-accent);
-}
-#overview {
-  font-size: 12px;
-  height: 28px;
-  width: auto;
-  padding: 0 9px;
-  color: light-dark(oklch(0.475 0.02 159), oklch(0.857 0.017 159));
 }
 #overview[aria-pressed="true"],
 #alternatives button[aria-pressed="true"] {
@@ -948,9 +944,6 @@ summary {
     order: 2;
     width: auto;
   }
-  #overview {
-    padding: 0 5px;
-  }
   header .tools {
     gap: 0;
   }
@@ -1016,7 +1009,7 @@ summary {
   .brand {
     gap: 0;
   }
-  #year {
+  :is(#year,#yearButton) {
     font-size: 18px;
   }
   header {
@@ -1060,7 +1053,7 @@ summary {
   .row {
     break-inside: avoid;
   }
-  #year {
+  :is(#year,#yearButton) {
     appearance: none;
   }
 }
@@ -1622,11 +1615,8 @@ form :focus-visible {
     padding: 4px;
     width: 20px;
   }
-  header .tools > button:not(#overview) {
+  header .tools > button {
     width: 27px;
-  }
-  #overview {
-    font-size: 11px;
   }
 }
 @media (max-width: 365px) {
@@ -1889,31 +1879,260 @@ details.change[open] > summary::before {
   color: light-dark(oklch(.36 .07 166), oklch(.9 .05 166));
 }
 
-/* The wishes route shares the year switcher and the main navigation. */
-body.wishes-view {
+/* Workspace pages share the calendar navigation. */
+body:is(.planner-view,.wishes-view) {
   overflow:hidden;
 }
-.wishes-view header :is(button,nav) { -webkit-user-select:none; user-select:none; }
-.wishes-view header nav button:not([aria-current="page"]):hover { background:transparent; }
-@media (min-width:980px) {
-  .wishes-view > header { display:grid; grid-template-columns:1fr auto 1fr; }
+/* Keep the workspace navigation anchored when a page changes its own tools. */
+@media screen {
+  body:has(> header #wishes):not(.widePoster) {
+    --planner-column: 600px;
+    --planner-gutter: clamp(12px, 4vw, 18px);
+  }
+  body:not(.widePoster) > header:has(#wishes) {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+    align-items:center;
+    gap:4px 8px;
+    height:auto;
+    min-height:0;
+    padding:6px 14px;
+    border:0;
+    user-select:none;
+    -webkit-user-select:none;
+  }
+  header:has(#wishes) .brand { min-width:0; gap:6px }
+  header:has(#wishes) .brand h1 {
+    display:block;
+    flex:none;
+    font:21px/1 Georgia,serif;
+    letter-spacing:-1px;
+  }
+  body > header:has(#wishes) .brand .profile {
+    width:32px;
+    height:32px;
+    color:var(--tabs-text);
+  }
+  header:has(#wishes) .profile svg { width:17px; height:17px }
+  header:has(#wishes) :is(#year,#yearButton) {
+    font:500 14px/20px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+  }
+  body:not(.widePoster) > header nav:has(#wishes) {
+    display:flex !important;
+    grid-area:1 / 2;
+    width:auto;
+    justify-content:center;
+    background:none;
+    gap:2px;
+    padding:0;
+  }
+  header nav:has(#wishes) button {
+    padding:4px 8px;
+    font:500 14px/20px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+    white-space:nowrap;
+    border-radius:7px;
+    box-shadow:none;
+    background:none;
+    color:var(--tabs-text);
+  }
+  body:not(.planner-view,.wishes-view) header nav:has(#wishes) .on,
+  header nav:has(#wishes) [aria-current="page"] {
+    color:var(--tab-active-text);
+    background:var(--tabs-bg);
+  }
+  body > header:has(#wishes) #scope:not(:empty) {
+    grid-column:1 / -1;
+    justify-content:center;
+    width:auto;
+  }
+  body:is(.planner-view,.wishes-view) header :is(#scope,#people),
+  body.planner-view header .tools,
+  body:is(.planner-view,.wishes-view) > :is(#scroll,#mobileDays,#mobileMonth,#mobileQuick,#nextPlans,#modes,#draft,#agenda,#tip) {display:none!important}
+  .planner-view :is(#year,#yearButton) {display:none}
 }
-.wishes-view header :is(#scope, .tools, #people),
-.wishes-view > :is(#scroll, #mobileDays, #mobileMonth, #mobileQuick, #nextPlans, #modes, #draft, #agenda, #tip) { display: none !important; }
-.wishes-view header nav[hidden] { display: flex !important; }
-.wishes-view header nav button.on { background: none; color: inherit; box-shadow: none; }
-#wishes[aria-current="page"] {
-  background: var(--tab-active-bg);
-  color: var(--tab-active-text);
-  box-shadow: var(--tab-shadow);
+@media screen and (hover:hover) {
+  header nav:has(#wishes) button:hover {color:var(--tab-active-text)}
 }
-@media (max-width:850px) {
-  .wishes-view header .brand { width: auto; }
-  .wishes-view header nav { width: auto; }
+#periodPicker {
+  position:fixed;
+  inset:auto;
+  margin:0;
+  padding:6px;
+  box-sizing:border-box;
+  width:min(264px,100vw - 16px);
+  max-height:calc(100dvh - 160px);
+  overflow:auto;
+  background:light-dark(#fff,#292b29);
+  color:var(--tab-active-text);
+  border:0;
+  border-radius:12px;
+  box-shadow:0 0 0 1px #80878038,0 6px 24px #10181524;
 }
-@media (max-width:480px) {
-  .wishes-view header .brand h1 { display:none; }
-  header nav:has(#wishes) button { padding-inline:5px; font-size:12px; }
+#periodPicker > div {display:grid;grid-template-columns:repeat(3,1fr);gap:2px}
+#periodPicker > div:first-child {grid-template-columns:repeat(auto-fit,minmax(54px,1fr));background:var(--tabs-bg);padding:2px;border-radius:8px;margin-bottom:5px}
+#periodPicker button {
+  color:inherit;
+  background:transparent;
+  border:0;
+  border-radius:7px;
+  padding:0;
+  min-height:34px;
+  font:500 14px/20px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+}
+#periodPicker button:hover {background:var(--tabs-bg)}
+#periodPicker > div:first-child button[aria-pressed=true] {background:light-dark(#fff,#414642);box-shadow:0 1px 3px #0002}
+#periodPicker > div:last-child button[aria-pressed=true] {background:var(--control-accent);color:var(--control-on-accent)}
+body:not(.wishes-view) header:has(#scopeMonthButton) #yearButton {display:none}
+@media screen {
+  header:has(#wishes) #scope button {
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    width:30px;
+    height:32px;
+    padding:0;
+    border-radius:7px;
+    color:var(--tabs-text);
+    background:none;
+  }
+  header:has(#wishes) #scope #scopeMonthButton {
+    width:auto;
+    min-width:134px;
+    padding:0 5px;
+    gap:7px;
+    color:var(--tab-active-text);
+    font:500 14px/20px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+  }
+  header:has(#wishes) #scope button:is(:enabled:hover,[aria-expanded=true]) {background:var(--tabs-bg)}
+}
+@media screen and (min-width:1100px) {
+  body:not(.widePoster) > header:has(#wishes) .brand {grid-area:1 / 1; height:36px}
+  body:not(.widePoster) > header:has(#wishes) .profile {order:-1}
+  body:not(.widePoster) > header:has(#wishes) h1 {order:-2}
+  body:not(.widePoster) > header:has(#wishes) .tools {grid-area:1 / 3;justify-self:end}
+  .wishes-view header .tools > :not(#planner) {display:none}
+}
+@media screen and (max-width:1099px) {
+  body:not(.widePoster) > header:has(#wishes) {
+    box-sizing:border-box;
+    width:100%;
+    margin-inline:0;
+    padding:4px 10px;
+    padding-inline:max(10px,env(safe-area-inset-left)) max(10px,env(safe-area-inset-right));
+    grid-template-columns:auto minmax(0,1fr) auto;
+    grid-template-areas:"logo tabs settings" "year people tools";
+  }
+  body:not(.widePoster) > header:has(#wishes) .brand {display:contents}
+  body > header:has(#wishes) .brand h1 {grid-area:logo;justify-self:start;margin-left:4px}
+  body > header:has(#wishes) .profile {grid-area:settings;justify-self:end;margin-right:0}
+  body > header:has(#wishes) :is(#year,#yearButton) {grid-area:year;justify-self:start;padding-left:4px}
+  body > header:has(#wishes) #people {grid-area:people;min-width:0;max-width:100%}
+  body > header:has(#wishes) .tools {grid-area:tools;gap:0;justify-self:end}
+  body:not(.widePoster) > header nav:has(#wishes) {grid-area:1 / 1 / 2 / -1;justify-self:center}
+  body:is(.planner-view,.wishes-view) > header:has(#wishes) {
+    grid-template-areas:"logo tabs settings";
+    padding-bottom:0;
+  }
+  body.wishes-view header .tools {display:none}
+  body.wishes-view > header:has(#wishes) :is(#year,#yearButton) {grid-area:settings;justify-self:end;margin-right:38px}
+}
+@media screen and (min-width:600px) and (max-width:1099px) {
+  body:not(.widePoster,.planner-view,.wishes-view) > header:has(#wishes):has(#scope:not(:empty)) {
+    grid-template-areas:"logo tabs settings" "month people tools";
+  }
+  body > header:has(#wishes) #scope:not(:empty) {grid-area:month}
+}
+@media screen and (max-width:599px) {
+  body:not(.widePoster) > header:has(#wishes) {
+    grid-template-areas:"logo . settings" "tabs tabs tabs" "year people tools";
+    grid-template-columns:auto minmax(0,1fr) auto;
+    column-gap:4px;
+  }
+  body:is(.planner-view,.wishes-view) > header:has(#wishes) {
+    grid-template-areas:"logo . settings" "tabs tabs tabs";
+  }
+  body:not(.widePoster) > header nav:has(#wishes) {grid-area:tabs;justify-content:space-between;width:100%}
+  header nav:has(#wishes) button {
+    padding:5px clamp(3px,1.5vw,7px);
+    font-size:clamp(12px,3.6vw,14px);
+  }
+  body:not(.widePoster,.planner-view,.wishes-view) > header:has(#wishes):has(#scope:not(:empty)) {
+    grid-template-areas:"logo . settings" "tabs tabs tabs" "month month month" "people people tools";
+  }
+  body > header:has(#wishes) #scope:not(:empty) {grid-area:month;justify-content:flex-start;width:100%}
+
+  header:has(#wishes) #scope #scopeMonthButton span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  body > header:has(#wishes) #people {gap:0}
+}
+@media screen and (max-width:1099px) {
+  body > header:has(#wishes) #scope #scopeMonthButton {
+    order:-1;
+    justify-content:start;
+    margin-right:auto;
+    padding-left:4px;
+    min-width:0;
+    font-weight:600;
+    font-size:15px;
+  }
+  #scopeMonthButton span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  body > header:has(#wishes) #scope:not(:empty) {height:32px}
+  body > header:has(#wishes) #yearButton {height:32px;font-size:15px;font-weight:600;color:var(--tab-active-text)}
+}
+@media screen and (min-width:600px) and (max-width:1099px) {
+  body:not(.widePoster,.planner-view,.wishes-view) > header:has(#wishes) {
+    grid-template-columns:240px minmax(0,1fr) auto;
+  }
+}
+@media screen and (min-width:600px) and (max-width:850px) {
+  body:not(.planner-split):has(header #wishes) #board:not(.zoomed):has(.axis) {min-width:0;--side:85px}
+  body:has(header #wishes) #board .axis .day {font-size:10px}
+}
+@media screen and (max-width:700px) {
+  body:has(header #wishes) #mobileMonth:not(:empty) {
+    height:clamp(292px,52dvh,520px);
+    grid-template-rows:26px;
+    grid-auto-rows:1fr;
+    align-items:stretch;
+    background:none;
+    margin-block:6px 12px;
+  }
+  body:has(header #wishes) #mobileMonth .dow {font-size:12px;color:var(--tabs-text)}
+  body:has(header #wishes) #mobileMonth button {min-height:0;border-radius:9px}
+  body:has(header #wishes) #mobileMonth button[aria-pressed=true] {background:none;color:inherit}
+  body:has(header #wishes) #mobileMonth .weekend[aria-pressed=true] {background:light-dark(rgb(34 49 45 / 4%), rgb(255 255 255 / 5%))}
+  body:has(header #wishes) #mobileMonth button {position:relative;box-shadow:none}
+  body:has(header #wishes) #mobileMonth .marks {position:absolute;top:calc(50% + 17px)}
+  body:has(header #wishes) #mobileMonth button > span {
+    display:grid;
+    place-items:center;
+    width:32px;
+    height:32px;
+    border-radius:50%;
+  }
+  body:has(header #wishes) #mobileMonth [aria-current] > span {box-shadow:inset 0 0 0 1px var(--control-accent)}
+  body:has(header #wishes) #mobileMonth [aria-pressed=true] > span {
+    background:var(--control-accent);
+    color:var(--control-on-accent);
+    font-weight:600;
+  }
+  body:has(header #wishes):has(#mobileDays:not(:empty)) #mobileQuick {border:0;gap:10px;padding:0 14px}
+  body:has(header #wishes) #mobileQuick #soon {
+    margin-right:auto;
+    font-size:15px;
+    padding:0;
+    background:none;
+    color:var(--tab-active-text);
+    font-weight:600;
+  }
+  body:has(header #wishes) #mobileQuick #soon::after {content:"";display:inline-block;width:6px;height:6px;border:solid var(--tabs-text);border-width:1.5px 1.5px 0 0;transform:rotate(45deg);margin:0 0 2px 6px}
+  body:has(header #wishes) #mobileQuick #now {color:var(--tabs-text);font-weight:500}
+  body:has(header #wishes) #mobileQuick #quickAdd {border-radius:8px;padding-inline:10px}
+  body:has(header #wishes) #mobileDays button {border:0;box-shadow:none}
+  body:has(header #wishes) #mobileDays :is(.emptyMonth,.showDays) {font-size:13px;justify-content:start;text-align:left;padding:8px 14px}
+}
+@media screen and (max-width:365px) {
+  body > header:has(#wishes) #people .wholeFamily {padding-inline:6px}
+  body > header:has(#wishes) #people button:not(.wholeFamily) {width:33px}
 }
 
 form .actions button[type=submit], #panel button.primary {
@@ -2055,3 +2274,209 @@ form:not(:has(#dateButton[aria-expanded=true])) #flexRow:not(:has(#flexible:chec
   font-weight:550;
 }
 #choiceList.illustrated button[aria-pressed=true]::after {content:none}
+
+/* The day panel takes its own column beside the calendar. */
+header .tools > #planner {
+  display:grid; place-items:center; width:32px; padding:0; font-size:0; gap:0;
+}
+.tools #planner::before {
+  content:""; display:block; width:15px; height:13px; border:1.5px solid currentColor;
+  border-radius:4px; background:linear-gradient(currentColor,currentColor) 68% 0/1.5px 100% no-repeat;
+}
+.tools #planner[aria-pressed=true]{background:var(--tabs-bg);box-shadow:none}
+[data-planner-root]{position:fixed;inset:var(--toolbar) 0 0}
+.planner-split{--planner-width:clamp(352px,27vw,404px)}
+.planner-split > header{position:sticky;top:0;z-index:12;background:inherit}
+.planner-split > :is(#scroll,#modes,#nextPlans,#notice,#draft){margin-right:var(--planner-width)}
+.planner-split > [data-planner-root]{left:auto;width:var(--planner-width);border-inline-start:1px solid light-dark(#0001,#fff2)}
+.planner-split #board{min-width:680px;--side:94px}
+.planner-split:not(:has(> [data-planner-root][data-event])) .day.planner-date{box-shadow:inset 0 0 0 2px light-dark(#277960,#83cbb0);border-radius:5px}
+.planner-split:has(> [data-planner-root][data-event]) .bar.marked{box-shadow:inset 0 0 0 1.5px var(--ink);font-weight:600}
+/* The event and the day share the planner's surface and scroll independently. */
+[data-planner-root] > form[slot=event] {
+  position:static;
+  box-sizing:border-box;
+  width:100%;
+  height:100%;
+  max-height:none;
+  align-content:start;
+  padding:10px max(18px, (100% - 560px) / 2) 24px;
+  border:0;
+  border-radius:0;
+  box-shadow:none;
+  outline:none;
+  background:inherit;
+  gap:10px;
+  --field-size:14px;
+  --field-tint:color-mix(in srgb,var(--control-ink) 6%,transparent);
+}
+form[slot=event] .eventToolbar {display:flex;align-items:center;gap:8px}
+form[slot=event] .eventBack {
+  display:inline-flex;
+  width:auto;
+  height:34px;
+  align-items:center;
+  gap:8px;
+  margin-left:-6px;
+  padding:7px 6px;
+  font:500 14px/20px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+  color:var(--tabs-text);
+}
+form[slot=event] .eventBack:hover {background:var(--field-tint)}
+form[slot=event] .planTitle input {padding-left:0;font-weight:600;font-size:18px;background:transparent}
+form[slot=event] #del:not(:hover,:focus-visible) {color:var(--tabs-text)}
+form[slot=event] .actions {border:0;padding-top:2px}
+form[slot=event] #eventWishes {justify-self:start;display:inline-flex;gap:8px;width:auto;margin:-8px 0 0 -4px;padding:6px;color:var(--tabs-text);font-weight:500}
+form[slot=event] #eventWishes::before {content:"";width:14px;height:14px;background:currentColor;clip-path:polygon(50% 0,64% 36%,100% 50%,64% 64%,50% 100%,36% 64%,0 50%,36% 36%)}
+form[slot=event] #eventWishes:hover {background:var(--field-tint)}
+form[slot=event] .certainty button {padding-inline:6px;font-size:13px}
+form[slot=event] .actions button[type=submit] {font-size:13px}
+@media screen and (max-width:359px) {
+  [data-planner-root] > form[slot=event] {padding-inline:12px}
+  form[slot=event] .actions {flex-wrap:wrap}
+}
+@media print {
+  [data-planner-root]{display:none}
+  .planner-split{--planner-width:0px}
+}
+
+.track .plannerTasks {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  gap: 4px;
+  padding: 0 1px;
+  border: 0;
+  border-radius: 5px;
+  color: light-dark(#266c57, #98d4be);
+  background: none;
+  cursor: pointer;
+  overflow: hidden;
+  font-family: inherit;
+}
+.track .plannerTasks:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, currentColor 15%, transparent);
+}
+.plannerTasks .taskCount {
+  display: grid;
+  place-items: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 2px;
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 600;
+  background: color-mix(in srgb, currentColor 15%, transparent);
+  border-radius: 5px;
+}
+.track .plannerTasks.complete {
+  opacity: 0.65;
+}
+#agenda .entry.plannerEntry:before {
+  display: none;
+}
+#board .day.taskTarget {
+  box-shadow: inset 0 0 0 2px light-dark(#277960, #83cbb0);
+  background: light-dark(#27796022, #83cbb022);
+  border-radius: 5px;
+}
+.plannerTasks .taskSummary {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+#mobileMonth .marks .taskDot {
+  background: light-dark(#266c57, #98d4be);
+}
+#mobileDays .list span.mobileTask {
+  border: 0;
+  padding: 0;
+  color: light-dark(#266c57, #98d4be);
+}
+@media print {
+  .plannerTasks,
+  .mobileTask,
+  .taskDot {
+    display: none !important;
+  }
+}
+
+/* Only the selected date owns an agenda in the app month view. */
+body:has(#mobileDays.calendarDay) #mobileQuick {display:none}
+@media screen and (max-width:700px) {
+  body:has(#mobileDays.calendarDay) #mobileMonth:not(:empty) {
+    height:clamp(284px,45dvh,410px);
+    margin-bottom:16px;
+  }
+  #mobileDays.calendarDay {padding:0 14px 36px}
+}
+@media screen {
+  #agenda.calendarDay {width:min(360px,96vw);padding:10px 14px;overflow:auto}
+  #agenda.calendarDay .dateActions .closeDate {order:1;font-size:20px;color:var(--tabs-text)}
+  #agenda.calendarDay .dateActions .closeDate:before {content:none}
+  #agenda.calendarDay {max-height:min(440px,90dvh);box-sizing:border-box}
+  #agenda.calendarDay button {display:flex;align-items:center;width:100%;text-align:left}
+  :is(#mobileDays,#agenda).calendarDay .dateHint {margin:8px 0;color:var(--tabs-text);font:400 14px/21px system-ui}
+  :is(#mobileDays,#agenda).calendarDay .dateHint:only-child {margin:26px auto 0;text-align:center;text-wrap:balance}
+  :is(#mobileDays,#agenda).calendarDay .dateActions {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+  .calendarDay .dayStamp {font:600 16px/24px system-ui;flex:1;min-width:max-content}
+  .calendarDay .dayStamp:first-letter {text-transform:uppercase}
+  :is(#mobileDays,#agenda).calendarDay button {
+    padding:6px 0;min-height:36px;gap:9px;
+    font:400 15px/21px system-ui;color:inherit;overflow-wrap:anywhere;
+  }
+  :is(#mobileDays,#agenda).calendarDay :is(.dateActions,.dateEditor) button {
+    width:auto;min-height:34px;border-radius:8px;padding:5px 8px;
+    font:500 14px/20px system-ui;gap:5px;color:var(--control-accent);
+  }
+  :is(#mobileDays,#agenda).calendarDay .dateActions button::before {content:"+";font-size:18px}
+  :is(#mobileDays,#agenda).calendarDay .calendarTask {display:flex;align-items:center;gap:3px}
+  .calendarTask .dayCheck {
+    appearance:none;display:grid;place-items:center;flex:none;
+    margin:0 6px 0 0;padding:0;width:17px;height:17px;
+    border:1.5px solid light-dark(#afb6c0,#797e88);border-radius:50%;cursor:pointer;
+  }
+  :is(#mobileDays,#agenda).calendarDay :is(.dayTask,.dayEvent){border-radius:8px}
+  .calendarTask .dayCheck:checked {background:var(--control-accent);border-color:var(--control-accent)}
+  .calendarTask .dayCheck:checked:after {
+    content:"";width:8px;height:4px;border:solid var(--control-on-accent);
+    border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg);
+  }
+  .calendarTask .dayCheck:disabled {opacity:.6}
+  @media (forced-colors:active) {.calendarTask .dayCheck {appearance:auto}}
+  .calendarTask .dayTask {flex:1;min-width:0}
+  :is(#mobileDays,#agenda).calendarDay .dayEvent:before {content:"";flex:none}
+  :is(#mobileDays,#agenda).calendarDay .dayTask.done {text-decoration:line-through;color:var(--tabs-text)}
+  :is(#mobileDays,#agenda).calendarDay .dayEvent:before {height:18px;width:3px;margin-inline:7px;border:0;border-radius:3px;background:var(--event-color)}
+  .dateEditor:not(:empty) {display:flex;flex-wrap:wrap;align-items:center;padding:4px 6px 4px 12px;gap:6px;border-radius:10px;background:var(--tabs-bg);margin:4px 0 8px}
+  .dateEditor .dayInput {flex:1;min-width:0;background:none;border:none;font:400 16px/22px system-ui;color:inherit}
+  :is(#mobileDays,#agenda).calendarDay .dateEditor button {justify-content:center;width:32px;border-radius:50%;font-size:19px}
+  :is(#mobileDays,#agenda).calendarDay .dateEditor .daySave {background:var(--tab-active-text);color:var(--tab-active-bg)}
+  :is(#mobileDays,#agenda).calendarDay .dayError {width:100%;padding-bottom:4px}
+  :is(#mobileDays,#agenda).calendarDay:has(.dayInput) .dateHint {display:none}
+  :is(#mobileDays,#agenda).calendarDay .dateActions button:hover {background:var(--tabs-bg)}
+}
+
+@media screen and (max-width:700px) {
+  body:has(#mobileDays.seasonOverview) #mobileQuick {display:none}
+  #mobileDays.seasonOverview {padding:4px 12px 16px}
+  .seasonMonths {
+    display:grid;grid-template-columns:repeat(3,1fr);gap:4px;
+    padding:10px 6px 6px;margin-bottom:8px;border-radius:14px;
+    background:light-dark(oklch(97% .018 var(--season-hue)),oklch(23% .02 var(--season-hue)));
+  }
+  .seasonMonths h2 {grid-column:1/-1;margin:0 0 0 8px;font:600 16px/22px system-ui}
+  #mobileDays .seasonMonths button {
+    flex-direction:column;gap:8px;justify-content:start;padding:6px 0;
+    font:500 14px/20px system-ui;min-width:0;border-radius:9px;
+  }
+  .seasonMonths button:is(:hover,:focus-visible){background:light-dark(#ffffff9c,#ffffff12)}
+  .monthMap {display:grid;grid-template-columns:repeat(7,6px);grid-auto-rows:6px;gap:4px;align-content:start;min-height:56px}
+  .monthMap i {border-radius:50%;background:light-dark(#20302b23,#ffffff2b)}
+  .monthMap .busy {background:var(--control-accent)}
+  .monthMap .now {outline:1px solid var(--control-accent);outline-offset:1px}
+}

@@ -34,6 +34,7 @@ const mobile = matchMedia("(max-width:700px)");
 import { household } from "../shared/local.js";
 const family = globalThis.planimo?.people ?? household;
 const paths = {
+  back: "M20 12H4m7-7-7 7 7 7",
   search: "M20 20l-5-5M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0",
   health: "M9 3h6v6h6v6h-6v6H9v-6H3V9h6z",
   cake: "M3 21h18M4 21v-9a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9M4 15q2 3 4 0 2-3 4 0t4 0 4 0M8 10V6m4 4V5m4 5V6M8 3v-.5M12 2v-.5M16 3v-.5",

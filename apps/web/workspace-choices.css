@@ -1,0 +1,77 @@
+/* Shared year and preference menus, including the settings shadow root. */
+.workspaceChoices {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  background: light-dark(#fff, #292b29);
+  color: var(--control-ink);
+  box-shadow:
+    0 0 0 1px #80878038,
+    0 6px 24px #10181524;
+  font:
+    400 14px/20px -apple-system,
+    BlinkMacSystemFont,
+    system-ui,
+    sans-serif;
+}
+.workspaceChoices[hidden],
+.workspaceChoices input[hidden],
+.workspaceChoice + select[hidden] {
+  display: none !important;
+}
+.workspaceChoices [data-choice-list] {
+  overflow: auto;
+  overscroll-behavior: contain;
+  max-height: 260px;
+}
+.workspaceChoices button,
+.workspaceChoices input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 34px;
+  text-align: left;
+  padding: 6px 10px;
+  color: inherit;
+  font: inherit;
+  background: none;
+  border: none;
+  border-radius: 8px;
+  box-sizing: border-box;
+}
+.workspaceChoices input {
+  font-size: 16px;
+  outline: none;
+  background: var(--tabs-bg, light-dark(#edeee9, #303330));
+  margin-bottom: 4px;
+}
+.workspaceChoices button:is(:focus-visible, :hover),
+#yearButton:is(:hover, [aria-expanded="true"]) {
+  background: var(--tabs-bg, light-dark(#edeee9, #303330));
+}
+.workspaceChoices button[aria-pressed="true"]::after {
+  content: "";
+  margin-left: auto;
+  width: 5px;
+  height: 10px;
+  flex: none;
+  border: solid currentColor;
+  border-width: 0 1.6px 1.6px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+.workspaceChoice::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  margin-right: 2px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+  opacity: 0.72;
+}

@@ -59,7 +59,7 @@ function sync(store) {
   return promise;
 }
 export function prepareWishes(store) {
-  sync(store).catch(() => {});
+  return sync(store).catch(() => null);
 }
 function sparks(parent, count = 8, seed = 0) {
   const layer = node(parent, "span", "", "sparks");

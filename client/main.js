@@ -21,7 +21,7 @@ import {
   filterButton,
   toggleFilters,
 } from "./filters.js";
-import { cal, clock, closePickers, selects } from "./editor.js";
+import { cal, clock, closePickers, selects, backToDay } from "./editor.js";
 import { endPreview } from "./drag.js";
 import { render, paint, refreshPlans, jump } from "./calendar.js";
 document.title = (globalThis.planimo ? "Hourzo · " : "Наш год · ") + year;
@@ -33,13 +33,23 @@ if (year < currentYear || year > currentYear + 2) {
 for (let y = currentYear; y <= currentYear + 2; y++)
   $("#year").add(new Option(y, y, false, y === year));
 function go(y, m) {
-  if (!waiting && !failed)
-    location.search = "?year=" + y + (document.body.classList.contains("wishes-view") ? "&view=wishes" : m != null ? "&month=" + m : "");
-  else
+  if (!waiting && !failed) {
+    const params = new URLSearchParams({year: String(y)});
+    if (document.body.classList.contains("wishes-view")) params.set("view","wishes");
+    else {
+      if (m != null) params.set("month", String(m));
+      if (document.body.classList.contains("planner-split")) params.set("view","planner");
+    }
+    location.search = params.toString();
+  } else
     pending.then(() => {
       if (!failed) go(y, m);
     });
 }
+$("#year").addEventListener("choose-month", ({ detail }) => {
+  if (detail.year === year) jump(detail.month);
+  else go(detail.year, detail.month);
+});
 $("#year").onchange = (e) =>
   go(e.target.value, state.focus && state.count === 1 ? state.start : null);
 $("#today").onclick = () => {
@@ -71,7 +81,8 @@ document.addEventListener(
   true,
 );
 window.onkeydown = (e) => {
-  if ($("#panel").open || document.body.classList.contains("wishes-view")) return;
+  if ($("#panel").open || document.body.matches(".wishes-view") ||
+      (document.body.matches(".planner-view") && !form.slot)) return;
   if (
     (e.metaKey || e.ctrlKey) &&
     e.key.toLowerCase() === "k" &&
@@ -94,6 +105,7 @@ window.onkeydown = (e) => {
       input.focus();
       return;
     }
+    if (form.slot) return backToDay();
     $("#options").hidden = true;
     toggleFilters(false);
     endPreview();
@@ -112,8 +124,12 @@ $("#scroll").onscroll = () => {
 };
 window.onresize = () => {
   closeAgenda();
-  if (!state.drag && form.hidden) paint(state.plans);
+  if (!state.drag && (form.hidden || form.slot)) paint(state.plans);
 };
+window.addEventListener("hourzo-layout", () => {
+  closeAgenda();
+  if (state.rows.length && !state.drag) paint(state.plans);
+});
 let printView;
 window.onbeforeprint = () => {
   if (state.printing) return;

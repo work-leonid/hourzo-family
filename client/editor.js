@@ -1,3 +1,4 @@
+import { normalizedTime, renderTimeChoices } from "./editor-time.js";
 import { createEditorSelects } from "./editor-select.js";
 import { parsePlan } from "../shared/assistant.js";
 import { validRange, validFlex } from "../shared/dates.js";
@@ -17,6 +18,7 @@ import {
   weekday,
   D,
   action,
+  icon,
   iso,
   dayLabel,
   segments,
@@ -53,7 +55,7 @@ const cal = $("#calendarPicker"),
 let pickMonth,
   waitingEnd = false;
 function fitEditor() {
-  if (form.hidden) return;
+  if (form.hidden || form.slot) return;
   form.style.left = clamp(form.offsetLeft, 5, innerWidth - form.offsetWidth - 5) + "px";
   form.style.top =
     clamp(form.offsetTop, 5, innerHeight - form.offsetHeight - 6) + "px";
@@ -146,7 +148,10 @@ export function previewDates(range) {
   return anchor;
 }
 new MutationObserver(() => {
-  if (form.hidden) clearStarPreview();
+  if (form.hidden) {
+    clearStarPreview();
+    closeCalendarEvent();
+  }
   if (form.hidden && edit?.preview) {
     edit.preview = false;
     previewDates();
@@ -336,11 +341,6 @@ function updateClock() {
   fitEditor();
 }
 zoneSelect.onchange = updateClock;
-function normalizedTime(value) {
-  const match = value.match(/^(\d{1,2})(?:[:. ]?(\d{2}))?$/);
-  if (!match || +match[1]>23 || +match[2]>59) return "";
-  return match[1].padStart(2,"0")+":"+(match[2]||"00");
-}
 function normalizeTime() {
   const value = timeInput.value.trim();
   timeInput.setCustomValidity("");
@@ -366,25 +366,7 @@ function showTimes() {
 function renderTimes() {
   const raw = timeInput.value.trim();
   updateClearTime();
-  const list = $("#quickTimes");
-  list.replaceChildren();
-  const value = normalizedTime(raw);
-  if (raw && !value) {
-    list.textContent = en ? "Enter a time from 00:00 to 23:59" : "Введите время от 00:00 до 23:59";
-    fitEditor();
-    return;
-  }
-  const minutes = +value.slice(0,2)*60 + Number(value.slice(3));
-  const before = clamp(2, 4-Math.floor((1439-minutes)/15), Math.floor(minutes/15));
-  const choices = value ? Array.from({length:5},(_,i)=>minutes+(i-before)*15)
-    : [8,9,10,11,12,14,16,17,18,20].map(h=>h*60);
-  for (const n of choices) {
-    const t = String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");
-    const b = action(list,t,()=>setTime(t));
-    b.type = "button";
-    b.classList.toggle("chosen",t===value);
-    b.setAttribute("aria-pressed",String(t===value));
-  }
+  renderTimeChoices($("#quickTimes"), raw, setTime, en);
   fitEditor();
 }
 function setTime(value) {
@@ -537,11 +519,58 @@ function setupWeekly(p) {
     }
     dateLabel();
     weeklyPreview();
-    if (!form.hidden)
-      form.style.top =
-        clamp(form.offsetTop, 4, innerHeight - form.offsetHeight - 6) + "px";
+    fitEditor();
   };
   weekly.onchange();
+}
+// The planner owns the day. Borrow the calendar editor only while a specific event is open.
+function closeCalendarEvent() {
+  if (!form.slot) return;
+  const host = form.parentElement;
+  closePickers();
+  form.hidden = true;
+  form.removeAttribute("slot");
+  form.removeAttribute("aria-label");
+  form.removeAttribute("tabindex");
+  form.querySelector("[type=submit]").before($("#del"));
+  form.querySelector(".eventToolbar").remove();
+  host.removeAttribute("data-event");
+  document.body.append(form);
+  mark(null);
+}
+function backToDay() {
+  const host = form.parentElement;
+  closeCalendarEvent();
+  host.shadowRoot.querySelector(".currentDay .dayName")?.focus({preventScroll:true});
+}
+if (globalThis.planimo && !globalThis.planimo.viewer) {
+  // Opening or resizing the planner redraws the bars at their new width.
+  window.addEventListener("hourzo-painted", () => {
+    if (form.slot && !form.hidden) mark(edit.id, false);
+  });
+  globalThis.planimo.closeCalendarEvent = closeCalendarEvent;
+  globalThis.planimo.openCalendarEvent = (eventId, date) => {
+    const host = document.querySelector("[data-planner-root]");
+    const id = state.plans.findIndex((plan) => plan.id === eventId);
+    if (!host || id < 0 || !date.startsWith(year + "-")) return;
+    closeCalendarEvent();
+    const d = indexOfDate(date);
+    const toolbar = document.createElement("div");
+    toolbar.className = "eventToolbar";
+    const back = action(toolbar, "", backToDay);
+    back.type = "button";
+    back.className = "eventBack";
+    icon(back, "back", en ? "Back to day" : "Вернуться к дню");
+    back.append(dayLabel(d));
+    toolbar.append($("#del"));
+    form.prepend(toolbar);
+    form.setAttribute("aria-label", en ? "Event details" : "Детали события");
+    form.tabIndex = -1;
+    form.slot = "event";
+    host.setAttribute("data-event", "");
+    host.append(form);
+    openEdit(structuredClone(state.plans), id, null, d);
+  };
 }
 function openEdit(next, id, e, chosenDay = next[id].a, preview = false) {
   if (globalThis.planimo?.viewer) {
@@ -558,7 +587,7 @@ function openEdit(next, id, e, chosenDay = next[id].a, preview = false) {
   timeInput.setCustomValidity("");
   clearStarPreview();
   edit = { next, id, preview };
-  mark(id);
+  mark(id, !form.slot);
 
   $("#category").value =
     state.plans[id] || next[id].category != null
@@ -617,6 +646,12 @@ function openEdit(next, id, e, chosenDay = next[id].a, preview = false) {
   };
   refresh();
   dateLabel();
+  if (form.slot) {
+    form.hidden = false;
+    form.scrollTop = 0;
+    form.focus({ preventScroll: true });
+    return;
+  }
   float(form, e);
   if (preview) positionDraft(previewDates(next[id]));
   form.scrollTop = 0;
@@ -851,7 +886,7 @@ function readDetails(p) {
   return true;
 }
 
-export { openEdit, cal, clock, closePickers, selects };
+export { openEdit, cal, clock, closePickers, selects, backToDay };
 
 const noteSummary = $("#notes > summary");
 const noteLabel = noteSummary.textContent;

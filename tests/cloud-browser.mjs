@@ -42,6 +42,12 @@ async function page(name, mobile = false, link = "/") {
   await p.locator("form button").click();
   return p;
 }
+async function choose(page, label, value) {
+  const select = page.locator('.settings select[aria-label="' + label + '"]');
+  const text = await select.evaluate((el,key) => Array.from(el.options).find(o=>o.value===key).text, value);
+  await select.locator("..").locator(".workspaceChoice").click();
+  await page.locator("#settingsChoices").getByText(text, {exact:true}).click();
+}
 let a, b;
 try {
   a = await page("Alex");
@@ -55,7 +61,8 @@ try {
   await a.locator("input[type=file]").setInputFiles(backup);
   await a.waitForSelector("#board .row");
   const years = await a.locator("#year option").evaluateAll(options => options.map(o=>o.value));
-  await a.selectOption("#year", years[2]);
+  await a.click("#yearButton");
+  await a.locator("#yearChoices").getByText(years[2]).click();
   await a.waitForURL(origin + "/?year=" + years[2]);
   await a.waitForSelector("#board .row");
   await a.goto(origin + "/");
@@ -131,11 +138,11 @@ try {
   await a.getByRole("button", { name: "Copy", exact: true }).click();
   await a.getByText("Copied", { exact: true }).waitFor();
   assert.ok(await a.evaluate((value) => window.testCopy === value, link));
-  await a.getByLabel("Invite as").selectOption("viewer");
+  await choose(a, "Invite as", "viewer");
   await a.getByText(/Previous link revoked/).waitFor();
   const viewLink = await a.locator("input[readonly]").inputValue();
   assert.ok(link !== viewLink);
-  await a.getByLabel("Invite as").selectOption("member");
+  await choose(a, "Invite as", "member");
   await a
     .locator(".invite-result strong")
     .filter({ hasText: "Editor" })
@@ -179,6 +186,7 @@ try {
   assert.equal(a.url(), origin + "/?year=2027");
   await b.goto(origin + "/?year=2027&month=6");
   await b.locator("#mobileMonth button").nth(8).click();
+  await b.locator(".newDayEvent").click();
   await b.locator("form input").first().fill("Picnic");
   await b.fill("#time", "1530");
   await b.keyboard.press("Enter");
@@ -188,14 +196,14 @@ try {
     .getByText("Picnic", { exact: false })
     .first()
     .waitFor({ state: "visible" });
-  await b.locator("#mobileDays button").nth(8).click();
+  await b.locator("#mobileDays .dayEvent").waitFor();
   await a.click("#search");
   await a
     .locator("#panel .result")
     .filter({ hasText: "15:30 Dubai · 12:30 London" })
     .waitFor();
   await a.keyboard.press("Escape");
-  await b.locator("#agenda .entry").first().click();
+  await b.locator("#mobileDays .dayEvent").first().click();
   await b.locator("form input").first().fill("Family picnic");
   await b.locator("form button[type=submit]").click();
   await a
@@ -217,27 +225,27 @@ try {
       .getByRole("dialog")
       .evaluate((el) => el.scrollWidth <= el.clientWidth),
   );
-  await b.getByLabel("Показывать время").selectOption("Asia/Baku");
-  await b.getByLabel("Язык").selectOption("en");
-  await b.getByLabel("Начало недели").selectOption("0");
+  await choose(b, "Показывать время", "Asia/Baku");
+  await choose(b, "Язык", "en");
+  await choose(b, "Начало недели", "0");
   await b.keyboard.press("Escape");
   await b.waitForSelector('html[lang="en"] #mobileMonth button');
   assert.equal(await b.locator("html").getAttribute("lang"), "en");
+  await b.locator("#mobileMonth button").nth(8).click();
   await b
     .locator("#mobileDays")
     .getByText(/15:30 Dubai · 15:30 Baku/)
     .waitFor();
   await checkFamilyWishes(a,b);
   await b.locator("#mobileMonth button").first().click();
+  await b.locator(".newDayEvent").click();
   await b.locator("#dateButton").click();
   assert.equal(await b.locator("#gridDays span").first().textContent(), "Su");
   // Access must disappear even with a plan editor open.
   await a.locator(".profile").click();
   await a.locator(".member .connected").waitFor();
   a.once("dialog", (d) => d.accept());
-  await a
-    .getByRole("combobox", { name: "Sam", exact: true })
-    .selectOption("remove");
+  await choose(a, "Sam", "remove");
   await b.getByRole("heading", { name: "Your family calendar" }).waitFor();
   assert.equal(await b.locator("#mobileDays").count(), 0);
   await b.goto(origin + "/?settings");
@@ -272,13 +280,15 @@ try {
   await phone.locator("section.board").getByText("Найти работу").waitFor({timeout:12000});
   await phone.keyboard.press("Escape");
   await phone.screenshot({path:"test-results/mobile-month.png"});
-  await phone.locator("#mobileDays .showDays").click();
-  assert.equal(await phone.locator("#mobileDays button[data-day]:visible").count(),31);
-  await phone.locator("#scope select").selectOption("7");
+  assert(await phone.locator("#mobileQuick").isHidden());
+  assert.equal(await phone.locator("#mobileDays .showDays").count(),0);
+  await phone.locator("#scopeMonthButton").click();
+  await phone.locator('#periodPicker [data-month="7"]').click();
   await phone.goto(origin+"/");
   await phone.waitForSelector("#mobileMonth button");
   assert.equal(await phone.locator("#scope select").inputValue(),"7");
-  await phone.locator("#quickAdd").click();
+  await phone.locator("#mobileMonth button").first().click();
+  await phone.locator(".newDayEvent").click();
   await phone.waitForSelector("form:not([hidden])");
   await phone.locator("form input").first().fill("Offline trip");
   await phone.locator("#notes summary").first().click();
@@ -294,9 +304,9 @@ try {
   await scanCtx.setOffline(false);
   await phone.locator("#notice").waitFor({state:"hidden",timeout:14000});
   await phone.reload();
-  await phone.locator("#mobileDays").getByText(/Offline trip/).waitFor({timeout:5000});
   await phone.locator("#mobileMonth button").first().click();
-  await phone.locator("#agenda .entry").first().click();
+  await phone.locator("#mobileDays").getByText(/Offline trip/).waitFor({timeout:5000});
+  await phone.locator("#mobileDays .dayEvent").first().click();
   if(!await phone.locator("#discussion").isVisible())await phone.locator("#team summary").click();
   assert.match(await phone.locator("#discussion").textContent(),/Which hotel/);
   await phone.keyboard.press("Escape");

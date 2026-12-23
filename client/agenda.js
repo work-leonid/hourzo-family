@@ -1,7 +1,9 @@
+import { iso } from "../shared/dates.js";
 import {
   $,
   el,
   dayLabel,
+  year,
   countText,
   action,
   describe,
@@ -18,13 +20,30 @@ import { openEdit } from "./editor.js";
 const agenda = $("#agenda");
 let previewDay = null;
 const calendarDays = new Map();
+export const agendaTasks = new Map();
+export function taskCaption(item) {
+  const part =
+    document.documentElement.lang === "ru"
+      ? { morning: "Утром", afternoon: "Днём", evening: "Вечером" }
+      : { morning: "Morning", afternoon: "Afternoon", evening: "Evening" };
+  return [item.done ? "✓" : "○", item.time || part[item.part], item.title]
+    .filter(Boolean)
+    .join(" ");
+}
+
 let hoverTimer;
+export function openPlannerDay(d, eventId) {
+  closeAgenda();
+  mark(null);
+  return globalThis.planimo.openPlanner(iso(year, d), eventId);
+}
 function closeAgenda() {
   clearTimeout(hoverTimer);
   if (!state.drag) tip.hidden = true;
   state.pinned = false;
   previewDay = null;
   agenda.hidden = true;
+  if (agenda.classList.contains("calendarDay")) agenda.replaceChildren();
   point(null);
 }
 // Anchor previews to the date, even when the pointer crosses a bar or its handles.
@@ -32,6 +51,7 @@ function previewDate(d, e) {
   if (board.querySelector(".day.pointed")?.dataset.day === String(d)) return;
   closeAgenda();
   point(d);
+  if (document.body.classList.contains("planner-split")) return;
   const { clientX, clientY } = e;
   hoverTimer = setTimeout(() => {
     const cell = board.querySelector(".day.pointed");
@@ -40,7 +60,7 @@ function previewDate(d, e) {
     const anchor = rect.height > innerHeight / 2
       ? {left: clientX, right: clientX, top: clientY - 6, bottom: clientY + 6}
       : rect;
-    if (calendarDays.has(d)) {
+    if (calendarDays.has(d) || agendaTasks.has(iso(year,d))) {
       showAgenda(d, { clientX, clientY }, false, anchor);
     } else {
       const season = cell.closest("[data-season]")?.dataset.season;
@@ -62,10 +82,47 @@ function positionPreview(element, rect) {
   element.style.left = Math.round(clamp(x, 6, width - w - 6)) + "px";
   element.style.top = Math.round(clamp(y, 6, height - h - 6)) + "px";
 }
+// Both the month and a pinned poster date use the same calendar data and editor.
+export function drawCalendarDate(root, d, close) {
+  const date = iso(year, d);
+  function edit(id, e) {
+    close?.();
+    const next = structuredClone(state.plans);
+    if (id === next.length) next.push({name:"", a:d, b:d, kind:0, c:4});
+    openEdit(next, id, e, d);
+  }
+  globalThis.planimo.drawCalendarDay(root, {
+    date, day:d, close, tasks:agendaTasks.get(date) || [],
+    events:(calendarDays.get(d) || []).map(({id,tentative}) => {
+      const plan = state.plans[id];
+      return {
+        text:describe(plan,tentative,d).filter(Boolean).join(" · "),
+        color:eventColors(plan)[2],
+        time:plan.time,
+        edit:e => edit(id,e),
+      };
+    }),
+    create:e => edit(state.plans.length,e),
+  });
+}
+export function refreshPinnedDate() {
+  if (state.pinned && previewDay != null && agenda.classList.contains("calendarDay"))
+    drawCalendarDate(agenda, previewDay, closeAgenda);
+}
 function showAgenda(d, e, lock, rect) {
   const items = calendarDays.get(d) || [];
+  const tasks = agendaTasks.get(iso(year,d)) || [];
   const anchor = { clientX: e.clientX, clientY: e.clientY };
-  if (lock || previewDay !== d) {
+  const appDay = lock && globalThis.planimo?.drawCalendarDay &&
+    !document.body.classList.contains("planner-split");
+  agenda.classList.toggle("calendarDay", !!appDay);
+  if (appDay) {
+    previewDay = d;
+    state.pinned = true;
+    agenda.classList.remove("preview");
+    drawCalendarDate(agenda,d,closeAgenda);
+    agenda.hidden = false;
+  } else if (lock || previewDay !== d) {
     previewDay = d;
     state.pinned = lock;
     agenda.replaceChildren();
@@ -75,7 +132,7 @@ function showAgenda(d, e, lock, rect) {
     el(
       head,
       "",
-      countText(items.length) +
+      (items.length ? countText(items.length) : "") +
         (selected.some((x) => x !== -1) ? " по фильтру" : ""),
       "span",
     );
@@ -99,15 +156,29 @@ function showAgenda(d, e, lock, rect) {
       if (detail) el(content, "", detail, "em");
       if (lock) row.onclick = () => editDay(id);
     }
+    for (const task of lock ? tasks : tasks.slice(0, 4)) {
+      const row = el(entries, "entry plannerEntry", "", lock ? "button" : "div");
+      el(row, "", taskCaption(task), "span");
+      if (lock) row.onclick = () => {
+        closeAgenda();
+        globalThis.planimo.openPlanner(iso(year, d));
+      };
+    }
+    const remaining = Math.max(0,items.length - 4) + Math.max(0,tasks.length - 4);
     if (lock) {
       action(agenda, "＋ Добавить событие", () =>
         editDay(state.plans.length),
       ).className = "add";
+      if (globalThis.planimo?.openPlanner && !document.body.classList.contains("planner-split"))
+        action(agenda, document.querySelector("#planner").textContent, () => {
+          closeAgenda();
+          globalThis.planimo.openPlanner(iso(year,d));
+        }).className = "add";
     } else
       el(
         agenda,
         "agendaFoot",
-        (items.length > 4 ? "Ещё " + (items.length - 4) + " · " : "") +
+        (remaining ? "Ещё " + remaining + " · " : "") +
           "Нажми, чтобы открыть день",
       );
     agenda.hidden = false;
@@ -121,8 +192,9 @@ function showAgenda(d, e, lock, rect) {
       4,
       innerWidth - w - 5,
     ) + "px";
-  agenda.style.top = clamp(e.clientY - 20, 4, innerHeight - h - 6) + "px";
-  if (lock) agenda.querySelector(".entries").scrollTop = 0;
+  const reserve = appDay ? 56 : 0;
+  agenda.style.top = clamp(e.clientY - 20, 4, Math.max(4, innerHeight - h - reserve - 6)) + "px";
+  if (lock && !appDay) agenda.querySelector(".entries").scrollTop = 0;
 }
 function point(day) {
   const old = board.querySelector(".pointed");

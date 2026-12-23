@@ -1,3 +1,4 @@
+import { currencies } from "../../shared/currencies.js";
 import { withTurnstile } from "./turnstile.js";
 import {proof} from "./private";
 import { vault } from "./privacy.js";
@@ -209,8 +210,9 @@ async function route(req: Request, env: Env) {
     });
   }
   if (path === "/api/preferences" && post) {
-    const { lang, zone, firstDay, view } = await data();
+    const { lang, zone, firstDay, view, currency } = await data();
     if (
+      (currency !== undefined && !currencies.includes(currency)) ||
       !["en", "ru"].includes(lang) ||
       ![0, 1].includes(firstDay) ||
       ![0, 1].includes(view) ||
@@ -230,6 +232,7 @@ async function route(req: Request, env: Env) {
         zone,
         firstDay,
         view,
+        currency,
       }),
     ).run();
     return json({});

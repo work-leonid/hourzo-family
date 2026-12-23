@@ -184,6 +184,13 @@ html[lang="en"] #mobileDays .available strong:after {
     Arial,
     sans-serif;
 }
+@media (min-width: 481px) {
+  .settings-dialog.preferences-only {
+    width: min(420px, calc(100vw - 32px));
+    margin: auto;
+    border-radius: 18px;
+  }
+}
 .settings-dialog::backdrop {
   background: rgb(25 43 38 / 27%);
   backdrop-filter: blur(2px);
@@ -212,11 +219,9 @@ html[lang="en"] #mobileDays .available strong:after {
   margin-bottom: 15px;
 }
 .settings h1 {
-  font:
-    normal 29px/1.1 Georgia,
-    serif;
-  margin: 0;
-  letter-spacing: -1px;
+  font:600 18px/24px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+  margin:0;
+  letter-spacing:-.02em;
 }
 .settings small {
   margin: 4px 0;
@@ -569,3 +574,23 @@ header .brand .profile:hover {
 .settings .member-identity .pending {color:light-dark(oklch(.49 .09 68),oklch(.84 .11 68))}
 @media(max-width:600px){.join-notice:not([hidden]){gap:6px;bottom:calc(70px + env(safe-area-inset-bottom))}}
 @media print {.join-notice:not([hidden]){display:none}}
+
+#yearButton,.settings .editorSelect.workspaceChoice {
+  display:flex; align-items:center; gap:7px; min-width:0;
+  cursor:pointer; border-radius:8px; padding:0 8px; height:30px;
+}
+.settings .editorSelect.workspaceChoice {
+  width:100%; justify-content:space-between; height:36px; min-height:36px;
+  padding:0 11px; margin:4px 0 0; background:var(--tabs-bg,light-dark(#edeee9,#303330));
+  color:var(--control-ink); border:0; font:500 14px/20px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+}
+.settings .workspaceChoice span {text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.settings .workspaceChoice:is(:hover,[aria-expanded=true]) {box-shadow:inset 0 0 0 1px #80878055}
+.settings .settings-top {align-items:center;margin-bottom:12px}
+.settings .settings-top button.close {width:30px;min-width:30px;height:30px;min-height:30px;flex-basis:30px;border-radius:8px}
+.settings .settings-top button.close:not(:hover) {background:none}
+.settings-dialog.preferences-only .settings {padding:16px 20px 20px}
+.preferences-only form {display:grid;gap:12px}
+.preferences-only form label {display:block;margin:0;min-width:0;font-size:13px}
+.preferences-only form small {font-size:12px;margin:-6px 0 0}
+.preferences-only form .row {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}

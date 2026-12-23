@@ -51,7 +51,7 @@ export async function checkWishes(p) {
       await checkTabs();
       const yearTabs = await p.locator("body > header nav").first().boundingBox();
       const filters = await board.locator(":scope > nav").boundingBox();
-      assert.ok(filters.x > yearTabs.x + yearTabs.width && filters.y < yearTabs.y + yearTabs.height);
+      assert.ok(filters.y >= yearTabs.y + yearTabs.height);
       await shared.click();
       assert.equal(await scope.inputValue(),"family");
       await scope.selectOption("private");
@@ -390,7 +390,9 @@ export async function checkWishes(p) {
     .filter({ hasText: "Visit the Maldives" })
     .first()
     .click();
-  await p.locator("#agenda .entry").first().click();
+  const visit = p.locator('[data-planner-root] form[slot="event"]');
+  await visit.waitFor();
+  assert.equal(await visit.locator(".planTitle input").inputValue(), "Visit the Maldives");
   await p.click("#eventWishes");
   await editor
     .getByRole("button", { name: "Visit the Maldives", exact: true })

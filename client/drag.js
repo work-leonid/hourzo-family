@@ -20,6 +20,7 @@ import {
 import {
   mark,
   closeAgenda,
+  openPlannerDay,
   previewDate,
   point,
   calendarDays,
@@ -271,7 +272,9 @@ board.onpointerup = (e) => {
   if (state.drag.latest || state.drag.moved) updateDrag(e);
   const { next, id, moved, d, copy } = state.drag;
   endPreview();
-  if (!moved && calendarDays.has(d)) {
+  if (!moved && globalThis.planimo?.openPlanner)
+    return openPlannerDay(d, state.plans[id]?.id);
+  if (!moved && (calendarDays.has(d) || globalThis.planimo?.drawCalendarDay)) {
     mark(null);
     point(d);
     showAgenda(d, e, true);

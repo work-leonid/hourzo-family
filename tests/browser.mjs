@@ -229,6 +229,7 @@ try {
   assert.equal(await north.evaluate(b=>b.classList.contains("important")),false);
   await page.keyboard.press("Escape");
   await page.waitForSelector(".bar.important");
+  await page.click("#more");
   await page.click("#overview");
   assert.ok((await north.boundingBox()).height >= 32);
   await page.getByText("Сезоны", { exact: true }).click();
@@ -270,6 +271,7 @@ try {
   await page.locator("#board").screenshot({path:"test-results/march-april.png"});
   await page.locator("#scope button").last().click();
   await page.getByText("Плакат", {exact:true}).click();
+  await page.click("#more");
   await page.click("#overview");
   await page.click("#filter");
   await page.getByText("Только важные").click();
