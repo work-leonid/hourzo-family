@@ -192,8 +192,16 @@ try {
       }
       assert.equal(await tabs.getByText("Обзор").count(), 0);
       const periods = bar.locator(".feedPeriods");
-      await periods.getByText("Месяц").click();
-      await shell.locator(".feedTotals").waitFor();
+      const geometry = () => Promise.all(
+        [bar, quick, menu, datePicker, periods].map(el => el.boundingBox()),
+      );
+      const dayLayout = await geometry();
+      for (const range of ["Полгода", "Год", "Месяц"]) {
+        await periods.getByText(range, { exact: true }).click();
+        await shell.locator(".periodEntries [data-type=journal]").first().waitFor();
+        assert.deepEqual(await geometry(), dayLayout);
+        assert.equal(await shell.locator(".reviewGroup,.monthExcerpt,.feedTotals").count(), 0);
+      }
       await shell.locator(".reviewFilters .editorSelect").last().click();
       await shell.locator("#choiceList").getByText("Записи", { exact: true }).click();
       assert.equal(await shell.locator(".balanceGrid").count(), 0);

@@ -698,12 +698,12 @@ export async function openPlanner(store, lang, page = null) {
     );
     choiceField(
       filters,
-      page ? t("Тип", "Type") : t("Показать", "Show"),
+      page ? t("Все записи", "All entries") : t("Показать", "Show"),
       [
         ["all", t("Все типы", "All types")],
         ["done", t("Сделано", "Done")],
         ["task", t("Планы", "Plans")],
-        ["event", t("Календарь", "Calendar")],
+        ["event", page ? t("События", "Events") : t("Календарь", "Calendar")],
         ["notes", t("Записи", "Notes")],
         ["money", t("Деньги", "Money")],
       ],
@@ -726,27 +726,6 @@ export async function openPlanner(store, lang, page = null) {
     const filtered = rows.filter(r =>
       (!reviewProject || r.project?.id === reviewProject || r.projects?.includes(reviewProject)) &&
       (!reviewPerson || r.people?.includes(reviewPerson)));
-    if (page && filtered.length) {
-      const totals = add(box, "div", null, "feedTotals");
-      for (const [key, label, types] of [
-        ["done", t("Готово", "Done"), ["done"]],
-        ["task", t("В плане", "Planned"), ["task", "deadline"]],
-        ["event", t("События", "Events"), ["event"]],
-        ["notes", t("Записи", "Notes"), ["journal", "note", "reflection"]],
-      ]) {
-        const count = filtered.filter(row => types.includes(row.type)).length;
-        if (!count) continue;
-        const item = button(totals, "", () => {
-          reviewMode = reviewMode === key ? "all" : key;
-          render();
-        });
-        add(item, "strong", count);
-        add(item, "span", label);
-        item.setAttribute("aria-pressed", String(reviewMode === key));
-      }
-      if (!totals.childElementCount) totals.remove();
-      else filters.before(totals);
-    }
     const matches = filtered.filter(
       (r) =>
         (reviewMode === "all" ||
@@ -798,6 +777,7 @@ export async function openPlanner(store, lang, page = null) {
           () => {
             reviewDate = key + "-01";
             reviewSize = 1;
+            if (page) dialog.scrollTop = 0;
             render();
           },
         );
@@ -812,40 +792,49 @@ export async function openPlanner(store, lang, page = null) {
         ]
           .map((type) => items.find((r) => r.type === type))
           .find(Boolean);
-        if (highlight) add(block, "p", highlight.title, "monthExcerpt");
+        if (!page && highlight) add(block, "p", highlight.title, "monthExcerpt");
       }
-      const groups = new Map();
-      for (const row of items) {
-        const k =
-          row.type === "task" && row.date < today && !row.period
-            ? "unfinished"
-            : row.type;
-        if (!groups.has(k)) groups.set(k, []);
-        groups.get(k).push(row);
+      // The feed keeps the date order from collectPeriod. Only the standalone
+      // review dialog groups entries by type.
+      const sections = [];
+      if (page) {
+        sections.push([add(block, "div", null, "periodEntries"), items]);
+      } else {
+        const groups = new Map();
+        for (const row of items) {
+          const k =
+            row.type === "task" && row.date < today && !row.period
+              ? "unfinished"
+              : row.type;
+          if (!groups.has(k)) groups.set(k, []);
+          groups.get(k).push(row);
+        }
+        for (const type of [
+          "done",
+          "journal",
+          "reflection",
+          "note",
+          "money",
+          "event",
+          "task",
+          "deadline",
+          "unfinished",
+        ]) {
+          const group = groups.get(type);
+          if (!group) continue;
+          const section = add(block, "details", null, "reviewGroup");
+          section.open =
+            reviewSize === 1 ? type !== "unfinished" : reviewMode !== "all" && months.size === 1;
+          const head = add(
+            section,
+            "summary",
+            labels[type] || t("Без отметки о выполнении", "Not marked done"),
+          );
+          add(head, "span", String(group.length));
+          sections.push([section, group]);
+        }
       }
-      for (const type of [
-        "done",
-        "journal",
-        "reflection",
-        "note",
-        "money",
-        "event",
-        "task",
-        "deadline",
-        "unfinished",
-      ]) {
-        const group = groups.get(type);
-        if (!group) continue;
-        const section = add(block, "details", null, "reviewGroup");
-        section.open =
-          page ? reviewMode !== "all" || (reviewSize === 1 && type === "done")
-            : reviewSize === 1 ? type !== "unfinished" : reviewMode !== "all" && months.size === 1;
-        const head = add(
-          section,
-          "summary",
-          labels[type] || t("Без отметки о выполнении", "Not marked done"),
-        );
-        add(head, "span", String(group.length));
+      for (const [section, group] of sections) {
         for (const r of group) {
           const line = button(section, "", () => {
             if (r.operation?.legacy) {
@@ -890,7 +879,13 @@ export async function openPlanner(store, lang, page = null) {
               (r.end && r.end !== r.date
                 ? " – " + dateText(r.end, { day: "numeric", month: "short" })
                 : "");
-          add(line, "small", dateLabel);
+          if (page) {
+            line.dataset.type = r.type;
+            const kind = r.type === "event" ? t("Событие", "Event")
+              : r.type === "task" ? t("Задача", "Task")
+              : r.type === "note" ? t("Заметка", "Note") : labels[r.type];
+            add(line, "small", dateLabel + " · " + kind);
+          } else add(line, "small", dateLabel);
           const content = add(line, "span");
           const context = [
             r.type === "deadline" ? "" : r.project?.title,
@@ -898,13 +893,14 @@ export async function openPlanner(store, lang, page = null) {
             peopleText(r.people),
             r.operation?.planned ? t("План", "Planned") : "",
           ].filter(Boolean);
-          if (context.length) add(content, "small", context.join(" · "));
+          if (context.length && !page) add(content, "small", context.join(" · "));
           add(
             content,
             "span",
             (r.tentative || r.item?.approx ? "≈ " : "") + r.title,
             "reviewText",
           );
+          if (context.length && page) add(content, "small", context.join(" · "));
           if (r.operation)
             add(
               content,
@@ -3765,7 +3761,7 @@ export async function openPlanner(store, lang, page = null) {
             ? t("Заметка проекта", "Project note")
             : t("Задача проекта", "Project task")
           : quick
-            ? mode === "stream"
+            ? mode === "stream" || mode === "review"
               ? t("Добавить задачу", "Add task")
               : t("Задача на сегодня", "Task for today")
             : state.kind === "task"
@@ -4941,7 +4937,7 @@ export async function openPlanner(store, lang, page = null) {
         "calendar",
       );
     }
-    if (mode === "reader" || mode === "review") {
+    if (mode === "reader") {
       quickBar.style.setProperty("--menu-top","52px");
       if (mode === "reader" && Object.values(model.notes).some(text => text?.trim())) {
         const action = button(quickBar, t("Новая запись", "New entry"), () => startEntry(localDate(), "note"));
@@ -5137,7 +5133,7 @@ export async function openPlanner(store, lang, page = null) {
     dialog.classList.toggle("reviewing", reviewing);
     dialog.classList.toggle("reading", mode === "reader");
     const timeline = mode === "stream";
-    dialog.classList.toggle("streaming", timeline);
+    dialog.classList.toggle("streaming", timeline || (page && reviewing));
     dialog.classList.toggle("oneDay", timeline && focusedDay);
     const projectPage =
       mode === "projects" || index.get(mode)?.type === "project";
@@ -5146,7 +5142,7 @@ export async function openPlanner(store, lang, page = null) {
     if (page) {
       for (const b of tabs.children)
         b.setAttribute("aria-pressed", String(b.classList.contains("active")));
-      quickHeader(start, left, timeline);
+      quickHeader(start, left, timeline || reviewing);
     } else if (timeline || projectPage || reviewing) {
       tabs.append(exitButton);
     } else header.append(exitButton);
@@ -5454,7 +5450,8 @@ export async function openPlanner(store, lang, page = null) {
         const names = note
           ? index.related(note.id, "project").map((r) => r.item.title)
           : [];
-        const hint = page ? t("Люди и проекты", "People and projects") : t("Проекты дня", "Day projects");
+        const hint = !page ? t("Проекты дня", "Day projects")
+          : allProjects().length ? t("Люди и проекты", "People and projects") : t("Люди", "People");
         const link = button(
           editors,
           "",
@@ -5465,7 +5462,7 @@ export async function openPlanner(store, lang, page = null) {
         link.className = names.length ? "linked" : "";
         link.classList.add("journalDetails");
         glyph(link, "person");
-        if (page) link.append(t("Связи", "Details"));
+        if (page) link.append(hint);
         link.setAttribute("aria-expanded", "false");
         links.ontoggle = () => {
           link.setAttribute("aria-expanded", String(links.matches(":popover-open")));
@@ -6621,7 +6618,7 @@ button:active:not(:disabled){opacity:.68}
 [role=region] .period .groupTitle{padding:0;min-height:32px}
 [role=region] .period .groupTitle .folder{width:17px;height:17px}
 [role=region] .quickBar .horizons{grid-column:1/3;grid-row:1;align-self:center}
-[role=region].reviewing .reviewHeading{margin-top:0}
+[role=region].reviewing .reviewHeading{margin-top:17px}
 [role=region] .readerBar nav.horizons{padding:0;margin-inline:0}
 [role=region].single .readerBar nav.horizons button{font:500 14px/20px var(--ui);min-height:28px;padding:4px 8px}
 [role=region] .readerBar .pager:empty{display:none}
@@ -6630,7 +6627,6 @@ button:active:not(:disabled){opacity:.68}
 [role=region] .reviewHeading{margin:12px 0 6px;gap:4px;flex-wrap:nowrap}
 [role=region] .reviewHeading h2{font:600 16px/22px var(--ui);text-wrap:balance}
 [role=region] .reviewMonth{background:none;padding:0;box-shadow:none;margin-top:12px}
-[role=region] .reviewGroup summary{font-size:15px}
 [role=region] .monthDays{margin-bottom:8px}
 [role=region] .monthDays summary{display:flex;align-items:center;gap:8px;width:fit-content;list-style:none;cursor:pointer}
 [role=region] .monthDays summary::-webkit-details-marker{display:none}
@@ -6665,17 +6661,18 @@ button:active:not(:disabled){opacity:.68}
 [role=region].streaming .quickBar.todayEntry:not(:has(.hasDraft)) .quickTask .compose{margin-right:78px}
 @container(max-width:420px){
   [role=region].streaming:not(.oneDay) .quickBar:not(:has(.hasDraft)) .quickTask .compose{margin-right:78px}
-  [role=region].reviewing .feedPeriods button{padding-inline:6px}
 }
-[role=region] .feedTotals{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
-.feedTotals button{display:grid;justify-items:start;gap:2px;padding:5px 4px;border-radius:8px;color:var(--muted);font:13px/18px var(--ui);flex:1 0 auto;white-space:nowrap}
-.feedTotals button strong{font:600 20px/24px var(--ui);color:var(--ink);font-variant-numeric:tabular-nums}
-.feedTotals button:is(:hover,[aria-pressed=true]){background:var(--tabs-bg)}
-.feedTotals button[aria-pressed=true] strong{color:var(--accent)}
+[role=region].streaming{--dayFill:light-dark(#f0f2ed,#303531)}
+[role=region]:not(.writing) .editors .journalDetails{display:none}
+[role=region] .periodEntries{display:grid;gap:6px;margin-top:6px}
+[role=region] .periodEntries>button{display:grid;gap:3px;width:100%;min-width:0;text-align:left;padding:8px 10px;border-radius:10px;font:400 16px/22px var(--ui);color:var(--ink);overflow-wrap:anywhere}
+[role=region] .periodEntries small{display:block;opacity:1;color:var(--muted);font:500 13px/18px var(--ui)}
+[role=region] .periodEntries>button:is([data-type=journal],[data-type=reflection],[data-type=note]){background:var(--dayFill)}
+[role=region] .periodEntries>button:hover{background:var(--tabs-bg)}
+[role=region] .periodEntries>button[data-type=done]>small{color:var(--accent)}
+[role=region] .review .monthLink{font:600 17px/22px var(--ui)}
 [role=region] .reviewHeading h2{min-width:0;flex:1}
 [role=region] .reviewHeading>div{display:flex;flex:none}
-[role=region] .reviewGroup:not(:first-child){border-top:1px solid var(--line)}
-[role=region] .reviewGroup summary{padding:10px 0}
 [role=region] .dock[data-date] .composerTools{gap:4px}
 [role=region] .dock[data-date] .composerTools>.fullPage{margin-right:auto}
 [role=region] .composerTools>.fullPage .glyph,.noteTop .glyph,.editors .glyph{display:block;width:17px;height:17px}
