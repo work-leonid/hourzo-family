@@ -1,3 +1,6 @@
+import { resumeCalendar } from "./offline-calendar.js";
+import { offlinePlanner } from "./offline-planner.js";
+import { offlineEnabled, forgetOffline } from "./offline.js";
 import {
   makeDevice,
   loadDevice,
@@ -43,7 +46,20 @@ async function localDevice(family, uid) {
     db.close();
   }
 }
-export async function trusted(f, me) {
+export async function restoreOffline(identity) {
+  const device = await localDevice(identity.family,identity.uid);
+  if(!offlineEnabled(device)) throw Error("Offline access unavailable");
+  const cache = archive(device);
+  const data = await cache.draft("identity");
+  if (!data || data.id!==identity.id || data.until<=Date.now() || data.me.id!==identity.uid ||
+      data.me.families[0].id!==identity.family) throw Error("Offline access expired");
+  const doc = await cache.latest();
+  const f=data.me.families[0];
+  data.details.people=doc.people;
+  f.name=doc.name;
+  return {...data,session:await trusted(f,data.me,doc)};
+}
+export async function trusted(f, me, initialDocument = undefined) {
   const base = "/api/families/" + f.id + "/";
   const device = await localDevice(f.id, me.id);
   const cache = archive(device);
@@ -51,11 +67,16 @@ export async function trusted(f, me) {
     base,
     device,
     me.name,
-    globalThis.fetch,
+    async (...args) => {
+      const res = await globalThis.fetch(...args);
+      if ([401,403].includes(res.status) && offlineEnabled(device)) forgetOffline();
+      return res;
+    },
     (packet) =>
       cache
         .save(packet)
         .catch(() => window.dispatchEvent(new Event("hourzo-backup-error"))),
+    initialDocument,
   );
   async function ideas(change) {
     const doc = await session.load();
@@ -93,6 +114,8 @@ export async function trusted(f, me) {
   }
   const file = (source) => loadDevice(source, f.id, me.id, "recovery");
   const wishes = wishStore(session, f.role === "viewer", me.name);
+  const resume = navigator.locks && offlinePlanner(wishes, session, cache, f.role === "viewer", () => offlineEnabled(device),
+      (state, useServer) => window.dispatchEvent(new CustomEvent("hourzo-planner-sync",{detail:{state,useServer}})));
   async function restore(source) {
     const key = await file(source);
     const old = privateSession(base, key, me.name);
@@ -125,6 +148,17 @@ export async function trusted(f, me) {
   return {
     ...session,
     wishes,
+    resume,
+    resumeCalendar(notify) {
+      if (f.role !== "viewer")
+        resumeCalendar(
+          archive(device),
+          session,
+          base,
+          () => globalThis.planimo?.activeYear?.(),
+          notify,
+        );
+    },
     ideas,
     snapshots: cache.snapshots,
     draft: cache.draft,

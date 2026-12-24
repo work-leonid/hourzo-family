@@ -21,3 +21,21 @@ export function changes(before, after) {
   }
   return { upsert, remove: [...old.keys()] };
 }
+
+// SQLite returns event fields in storage order, which can differ from the editor.
+export function sameEvent(a, b) {
+  if (!a || !b) return a === b;
+  const fields = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const key of fields)
+    if (JSON.stringify(a[key]) !== JSON.stringify(b[key])) return false;
+  return true;
+}
+
+export function conflictingIds(base, updates, removed, plans) {
+  const remoteById = new Map(plans.map((p) => [p.id, p]));
+  return [...updates.keys(), ...removed].filter(
+    (id) =>
+      !sameEvent(base.get(id), remoteById.get(id)) &&
+      !sameEvent(updates.get(id), remoteById.get(id)),
+  );
+}

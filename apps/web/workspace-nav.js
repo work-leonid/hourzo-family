@@ -3,6 +3,7 @@ import { workspaceChoices } from "./workspace-choices.js";
 // One navigation owner for the calendar, personal planner and wishes.
 export async function workspaceNav({
   store,
+  initialPlanner,
   uid,
   members,
   viewer,
@@ -267,6 +268,7 @@ export async function workspaceNav({
     store, lang, viewer, updateTasks, t,
   });
   window.dispatchEvent(new Event("hourzo-day-ready"));
+  if (planner && initialPlanner && !initialPlanner.locked) updateTasks(initialPlanner.mine.planner);
   board.then(async (module) => {
     const initial = await module.prepareWishes(store);
     if (planner && !plannerLoaded && initial && !initial.locked)
@@ -280,5 +282,37 @@ export async function workspaceNav({
     );
   }
   window.addEventListener("popstate", restore);
+  // Keep the calendar's ?open=quick event entry independent of personal tasks.
+  async function focusTask() {
+    if (switching) return;
+    if (active !== "planner") await switchTo("planner");
+    if (active === "planner") leave.focusTask();
+  }
+  if (planner) {
+    window.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat ||
+          event.code !== "Enter" || !event.shiftKey || event.altKey ||
+          !(event.metaKey || event.ctrlKey) ||
+          document.querySelector("dialog[open],:popover-open,body > form:not([hidden])") ||
+          event.composedPath().some(node =>
+            node.isContentEditable || node.matches?.("textarea,input,select,dialog")
+          )) return;
+      event.preventDefault();
+      void focusTask();
+    }, true);
+    const url = new URL(location.href);
+    const launch = url.searchParams.get("open");
+    if (launch === "task" || launch === "inbox") {
+      url.searchParams.delete("open");
+      url.searchParams.set("view", "planner");
+      history.replaceState(history.state, "", url);
+      await restore();
+      if (active === "planner") {
+        if (launch === "inbox") leave.focusInbox();
+        else leave.focusTask();
+      }
+      return;
+    }
+  }
   await restore();
 }

@@ -1,5 +1,5 @@
 const transport = globalThis.planimo?.transport ?? fetch;
-import { changes } from "../shared/events.js";
+import { changes, sameEvent, conflictingIds } from "../shared/events.js";
 import { D, year, setYear, $, board, form, mobile, query, now } from "./common.js";
 let render, refreshPlans;
 import { state, mobileKey } from "./state.js";
@@ -38,6 +38,7 @@ const draft = globalThis.planimo?.viewer ? null : globalThis.planimo?.draft;
 async function defer(snapshot) {
   await draft(year, { revision, saved, plans: snapshot });
   offline = true;
+  notifyCalendar();
   warn(
     "Нет связи. Правки зашифрованы на этом устройстве и ожидают синхронизации.",
   );
@@ -121,15 +122,6 @@ async function persist(snapshot, retries) {
   if (draft) await draft(year, null).catch(() => {});
 }
 
-// SQLite returns event fields in storage order, which can differ from the editor.
-function sameEvent(a, b) {
-  if (!a || !b) return a === b;
-  const fields = new Set([...Object.keys(a), ...Object.keys(b)]);
-  for (const key of fields)
-    if (JSON.stringify(a[key]) !== JSON.stringify(b[key])) return false;
-  return true;
-}
-
 async function mergeLatest(interactive) {
   const res = await transport(api);
   if (!res.ok) throw Error();
@@ -141,12 +133,7 @@ async function mergeLatest(interactive) {
   const base = new Map(saved.map((p) => [p.id, p]));
   const updates = new Map(local.upsert.map((p) => [p.id, p]));
   const removed = new Set(local.remove);
-  const remoteById = new Map(remote.plans.map((p) => [p.id, p]));
-  const conflicts = [...updates.keys(), ...removed].filter(
-    (id) =>
-      !sameEvent(base.get(id), remoteById.get(id)) &&
-      !sameEvent(updates.get(id), remoteById.get(id)),
-  );
+  const conflicts = conflictingIds(base, updates, removed, remote.plans);
   if (conflicts.length) {
     if (!interactive) return false;
     const names = conflicts.map(
@@ -353,10 +340,13 @@ function startApp(views) {
       if (next !== year && !switchYear(next, params, true)) location.reload();
     });
   }
+  if (globalThis.planimo) globalThis.planimo.activeYear = () => year;
+  if (globalThis.planimo) globalThis.planimo.pendingPlans = y =>
+    Number(y) === Number(year) && offline ? state.plans : undefined;
   if (globalThis.planimo) globalThis.planimo.calendarSaved = async () => {
     await initialized;
     await pending;
-    if (failed || offline) throw Error("Calendar not synced");
+    if (failed) throw Error("Calendar not synced");
   };
   initialized.then(() => {
     if (localFile) return;

@@ -1,3 +1,4 @@
+import { PushQueue } from "./push";
 import { PrivateStore } from "./private";
 import { vault, calendarCodec, protectExisting } from "./privacy.js";
 import { DurableObject } from "cloudflare:workers";
@@ -10,6 +11,7 @@ export class FamilyCalendar extends DurableObject<Env> {
   private calendar;
   private locked: PrivateStore;
   private codec;
+  private push: PushQueue;
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const sql = ctx.storage.sql;
@@ -29,6 +31,7 @@ export class FamilyCalendar extends DurableObject<Env> {
     `);
     this.locked=new PrivateStore(sql);
     const box = vault(env.CALENDAR_KEY, "calendar/" + ctx.id.toString());
+    this.push = new PushQueue(ctx.storage, box);
     this.codec = calendarCodec(box);
     ctx.storage.transactionSync(() => protectExisting(sql, box, this.codec));
     this.calendar = repository(
@@ -46,6 +49,15 @@ export class FamilyCalendar extends DurableObject<Env> {
       },
       this.codec,
     );
+  }
+  async alarm() {
+    await this.push.fire(async ({ uid, fid, sid, device }) => {
+      const session = await this.env.DB.prepare(
+        "SELECT s.expiresAt FROM membership m JOIN session s ON m.userId=s.userId WHERE m.familyId=? AND m.userId=? AND s.id=?",
+      ).bind(fid, uid, sid).first<{ expiresAt: string | number }>();
+      return !!session && new Date(session.expiresAt).getTime() > Date.now() &&
+        this.locked.canNotify(uid, device);
+    });
   }
   notify(message: string) {
     for (const ws of this.ctx.getWebSockets()) {
@@ -106,8 +118,10 @@ export class FamilyCalendar extends DurableObject<Env> {
       return json({});
     }
     if(pathname==="/private"){
-      const {auth,body}=await req.json<{auth:Parameters<PrivateStore["handle"]>[0];body:Parameters<PrivateStore["handle"]>[1]}>();
+      const {auth,body}=await req.json<{auth:Parameters<PrivateStore["handle"]>[0] & {fid:string;sid:string};body:Parameters<PrivateStore["handle"]>[1]}>();
       const res=this.ctx.storage.transactionSync(()=>this.locked.handle(auth,body,db.revision.get().revision));
+      if (res.ok && ["pushKey", "pushSchedule", "pushOff"].includes(body.op))
+        return this.push.configure(auth, body);
       if(res.ok && body.packet && ["activate","save","guardian","remove","replace","people","approve"].includes(body.op)) this.notify(body.op==="save"?"changed":"refresh");
       return res;
     }

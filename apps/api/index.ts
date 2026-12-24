@@ -326,7 +326,7 @@ async function route(req: Request, env: Env) {
   async function locked(body:Record<string,unknown>){
     const members=body.op==="approve"||body.op==="requests"||body.op==="guardian"?
        (await sql("SELECT userId FROM membership WHERE familyId=?",id).all<{userId:string}>()).results.map(r=>r.userId):[];
-    const auth={uid,role:member!.role,cli:!!bearer,write,members,device:req.headers.get("X-Hourzo-Device")||"",proof:proof(req.headers.get("X-Hourzo-Proof")||"")};
+    const auth={uid,fid:id,sid:session?.session.id,role:member!.role,cli:!!bearer,write,members,device:req.headers.get("X-Hourzo-Device")||"",proof:proof(req.headers.get("X-Hourzo-Proof")||"")};
     return call("/private",{method:"POST",body:JSON.stringify({auth,body})});
   }
   async function privateMode(){

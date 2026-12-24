@@ -75,6 +75,10 @@ export class PrivateStore {
   get active() {
     return this.sql.exec("SELECT 1 FROM locked LIMIT 1").toArray().length > 0;
   }
+  canNotify(uid: string, device: string) {
+    return this.active && this.read().devices.some(d =>
+      d.uid === uid && d.id === device && ["browser", "phone"].includes(d.kind));
+  }
   private read(): Packet {
     return JSON.parse(
       this.sql
@@ -195,6 +199,8 @@ export class PrivateStore {
       return json({ pending: true });
     }
     if (!self) return denied();
+    if (["pushKey", "pushSchedule", "pushOff"].includes(op))
+      return !a.cli && ["browser", "phone"].includes(self.kind) ? json({}) : denied();
     if (op === "read")
       return body.known === revision ? json({ unchanged: true }) : json(old);
     if (a.cli && op !== "save") return denied();

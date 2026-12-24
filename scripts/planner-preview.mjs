@@ -9,6 +9,12 @@ const page =
 export const server = createServer(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const path = req.url.split("?")[0];
+  if (path === "/task-focused" && req.method === "POST" &&
+      req.headers.origin === "http://127.0.0.1:" + server.address().port &&
+      server.listenerCount("task-focused")) {
+    server.emit("task-focused");
+    return res.writeHead(204).end();
+  }
   if (["/ru.js", "/calendar.css", "/app.css"].includes(path)) {
     res.setHeader(
       "Content-Type",
@@ -35,7 +41,17 @@ export const server = createServer(async (req, res) => {
         ],
       });
       res.setHeader("Content-Type", "text/javascript");
-      res.end(result.outputFiles[0].contents);
+      res.write(result.outputFiles[0].contents);
+      if (server.listenerCount("task-focused")) {
+        // Only acknowledge focus. No task content or keyboard events are read.
+        res.write(`
+          if (document.querySelector("[data-planner-root]")?.shadowRoot
+              ?.querySelector(".quickTask .message:focus")) {
+            await fetch("/task-focused", {method:"POST"});
+          }
+        `);
+      }
+      res.end();
     } catch {
       res.writeHead(500).end();
     }

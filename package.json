@@ -16,13 +16,14 @@
     "check": "wrangler types && tsc --noEmit && tsc -p apps/web",
     "cloud:preview": "npm run build && node scripts/planimo.mjs preview",
     "cloud:deploy": "npm run build && npm run check && node scripts/planimo.mjs deploy",
-    "test:cloud": "npm run build && node scripts/test-cloud.mjs cloud invitations end-to-end cloud-browser",
+    "test:cloud": "npm run build && node scripts/test-cloud.mjs cloud invitations end-to-end cloud-browser offline-browser",
     "test:migration": "npm run build && node scripts/test-cloud.mjs cloud-migration"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "esbuild": "^0.28.2",
     "jsqr": "1.4.0",
+    "miniflare": "5.20261216.0",
     "playwright-core": "^1.66.1",
     "prettier": "^3.10.3",
     "typescript": "^7.1.2",
@@ -30,6 +31,7 @@
     "ws": "^8.23.4"
   },
   "dependencies": {
+    "@block65/webcrypto-web-push": "^2.0.0",
     "@tiptap/core": "^3.35.3",
     "@tiptap/extension-list": "^3.35.3",
     "@tiptap/markdown": "^3.35.3",

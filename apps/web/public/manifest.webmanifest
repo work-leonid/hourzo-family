@@ -3,6 +3,8 @@
   "short_name": "Hourzo",
   "start_url": "/",
   "shortcuts": [
+    { "name": "New task", "url": "/?open=task" },
+    { "name": "Inbox", "url": "/?open=inbox" },
     { "name": "Upcoming", "url": "/?open=upcoming" },
     { "name": "Quick entry", "url": "/?open=quick" }
   ],

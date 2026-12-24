@@ -9,7 +9,7 @@ export function calendarDay({ store, lang, viewer, updateTasks, t }) {
   function saveChange(change) {
     const write = pending.then(async () => {
       const planner = await import("./planner.js");
-      const { mine, locked, doc } = await store.load();
+      const { mine, locked, doc } = await (store.loadPlanner || store.load)();
       if (locked) throw Error("Locked");
       const model = change(
         workspace(structuredClone(mine.planner)),

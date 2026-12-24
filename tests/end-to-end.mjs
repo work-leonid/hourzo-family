@@ -67,6 +67,24 @@ const o = connect(owner, O),
   t = connect(owner, T),
   v = connect(owner, V);
 await o.call({ op: "activate", packet });
+await assert.rejects(m.call({op:"pushKey"}), {status:403});
+await assert.rejects(connect(owner, R).call({op:"pushKey"}), {status:403});
+const pushKey = await o.call({op:"pushKey"});
+assert.deepEqual(Object.keys(pushKey), ["publicKey"]);
+assert.match(pushKey.publicKey, /^B[\w-]{86}$/);
+assert.deepEqual(await o.call({op:"pushKey"}), pushKey);
+const registration = {
+  op:"pushSchedule",
+  subscription: {
+    endpoint:"https://web.push.apple.com/Q/test",
+    keys:{auth:randomBytes(16).toString("base64url"),p256dh:pushKey.publicKey},
+  },
+  ticks:[{at:Math.ceil(Date.now()/60000)*60000+86400000,token:randomBytes(16).toString("hex")}],
+};
+await assert.rejects(m.call(registration), {status:403});
+await assert.rejects(o.call({...registration, ticks:[{at:1}]}), {status:400});
+await o.call(registration);
+await o.call({op:"pushOff"});
 await owner(path + "/export", null, 423);
 await owner(path + "/2027", null, 423);
 await owner(path + "/2027/history", null, 423);

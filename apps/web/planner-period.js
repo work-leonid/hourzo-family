@@ -222,3 +222,25 @@ export function taskOrderTime(task) {
     { morning: "08:00", afternoon: "13:00", evening: "18:00" }[task.part] ||
     "24:00";
 }
+
+// A flexible task remains on time through the last day of its slot.
+// Keep references to the originals so review actions use the normal undo path.
+export function pendingForDay(items, today, shift) {
+  const pending = [];
+  for (const item of items) {
+    if (item.type !== "task" || item.done || item.slot === today) continue;
+    let date = item.due && item.due <= today ? item.due : "";
+    if (!date) {
+      const slot = item.slot || "";
+      if (/^w\d{4}-\d{2}-\d{2}$/.test(slot)) date = shift(slot.slice(1), 6);
+      else if (/^m\d{4}-\d{2}$/.test(slot))
+        date = shift(monthAt(slot.slice(1), 1), -1);
+      else if (/^\d{4}-\d{2}-\d{2}$/.test(slot)) date = slot;
+      if (!date || date >= today) continue;
+    }
+    pending.push({ item, date });
+  }
+  return pending
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map(({ item }) => item);
+}

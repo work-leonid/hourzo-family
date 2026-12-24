@@ -723,6 +723,12 @@ try {
               items: [
                 {
                   type: "task",
+                  slot: "w2026-12-14",
+                  id: "last-week",
+                  title: "Забрать заказ",
+                },
+                {
+                  type: "task",
                   slot: "2020-01-01",
                   id: "pending",
                   title: "Вернуть книгу",
@@ -749,6 +755,12 @@ try {
       await page.goto(url + "?view=planner");
       const pending = shell.locator(".pendingTasks");
       await pending.locator("summary").click();
+      assert.equal(await pending.locator(".pendingRow").count(), 2);
+      await pending.getByRole("button", { name: "Перенести · Забрать заказ" }).click();
+      await shell.locator(".taskMenu").getByText("Другие даты и сроки…").waitFor();
+      await page.keyboard.press("Escape");
+      await pending.getByRole("button", { name: "Завтра · Забрать заказ" }).click();
+      assert.equal(await pending.locator(".pendingRow").count(), 1);
       await pending
         .getByRole("button", { name: "Сегодня · Вернуть книгу" })
         .click();

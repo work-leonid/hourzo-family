@@ -1,3 +1,5 @@
+import {showBrief} from "./day-brief.js";
+import { notificationSettings } from "./notification-settings.js";
 import {
   $,
   action,
@@ -973,7 +975,9 @@ function review() {
   choice(
     body,
     tr("Notifications", "Уведомления"),
-    tr("While Hourzo is open", "Пока Hourzo открыт"),
+    globalThis.planimo?.reminders
+      ? tr("Reminders and daily digests", "Напоминания и сводки")
+      : tr("While Hourzo is open", "Пока Hourzo открыт"),
     notifications,
   );
   choice(
@@ -986,6 +990,12 @@ function review() {
 function notifications() {
   open(tr("Notifications", "Уведомления"));
   const key = pref("alerts");
+  const client = globalThis.planimo?.reminders;
+  if (client?.supported) return notificationSettings(body, client, tr, key);
+  if (client) el(body, "hint", tr(
+    "Background notifications are unavailable here. On iPhone, add Hourzo to your Home Screen and open it from there.",
+    "Фоновые уведомления здесь недоступны. На iPhone добавьте Hourzo на экран «Домой» и откройте оттуда.",
+  ));
   const active = localStorage.getItem(key) === "on";
   el(
     body,
@@ -1163,6 +1173,32 @@ function enhancements() {
   $("#quickText").onclick = () => quick();
   $("#bin").onclick = () => history("bin");
   $("#review").onclick = review;
+  if (globalThis.planimo?.reminders) {
+    const alerts = action($("#options"), tr("Notifications", "Уведомления"), notifications);
+    alerts.id = "alertSettings";
+    $("#review").before(alerts);
+    const client=globalThis.planimo.reminders;
+    const launchBrief=launch=>{
+      open(launch?tr("Reminder","Напоминание"):tr("Daily digest","Сводка дня"));
+      showBrief(body,client,tr,launch,date=>{
+        panel.close();
+        globalThis.planimo.openPlanner?.(date);
+      });
+    };
+    if(client.brief){
+      const daily=action($("#options"),tr("Daily digest","Сводка дня"),()=>launchBrief());
+      daily.id="dailyBrief";
+      alerts.before(daily);
+      function fromNotification(){
+        const launch=/^#reminder=([a-f0-9]{32})(?:\.([a-f0-9]{32}))?$/.exec(location.hash);
+        if (!launch) return;
+        window.history.replaceState(null,"",location.pathname+location.search);
+        launchBrief(launch);
+      }
+      addEventListener("hourzo-day-ready",fromNotification,{once:true});
+      addEventListener("hashchange",fromNotification);
+    }
+  }
   if (globalThis.planimo?.ideas) {
     $("#ideas").hidden = false;
     $("#ideas").onclick = ideas;

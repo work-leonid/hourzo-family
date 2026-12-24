@@ -19,7 +19,7 @@ import {
   moneyEntries,
   attachProjectPayments,
   collectPeriod,
-  nextTask,
+  pendingForDay,
   period,
   taskOrderTime,
   monthAt,
@@ -86,40 +86,13 @@ export function taskFromText(text, slot, familyInEntry, currency) {
   return item;
 }
 
-export function setTaskDone(model, item, done, index = workspaceIndex([], model)) {
-  const projectFor = (task) => index.related(task.id, "project")[0]?.item;
-  item.done = done;
-  const project = projectFor(item);
-  if (item.done) {
-    item.completed = localDate();
-    if (item.cadence && !item.nextId) {
-      const next = nextTask(item, crypto.randomUUID(), shift);
-      if (next) {
-        item.nextId = next.id;
-        model.items.push(next);
-        if (project) model = connect(model, next.id, project.id, "partOf");
-      }
-    }
-  } else {
-    // Undo only an untouched copy. Keep any edits to the next occurrence.
-    const next = item.nextId && index.get(item.nextId);
-    if (
-      next &&
-      projectFor(next) === project &&
-      JSON.stringify(next) ===
-        JSON.stringify(nextTask(item, next.id, shift))
-    ) {
-      model = removeItem(model, next.id);
-      delete item.nextId;
-    }
-    delete item.completed;
-  }
-  return model;
-}
+import {setTaskDone} from "./completion.js";
+export {setTaskDone};
 
 export async function openPlanner(store, lang, page = null) {
+  const loadPlanner = store.loadPlanner || store.load;
   const cached = page && store.cachedPlanner?.();
-  const { locked, mine, doc } = cached || await store.load();
+  const { locked, mine, doc } = cached || await loadPlanner();
   if (locked) throw Error("Locked");
   let calendar = doc;
   let previous = mine.planner;
@@ -194,7 +167,7 @@ export async function openPlanner(store, lang, page = null) {
   }
   const cache = new Map();
   function yearEvents(y) {
-    if (!cache.has(y)) cache.set(y, schedule(y, readYear(calendar, y).plans));
+    if (!cache.has(y)) cache.set(y, schedule(y, globalThis.planimo?.pendingPlans?.(y) ?? readYear(calendar, y).plans));
     return cache.get(y);
   }
   function events(d) {
@@ -378,7 +351,7 @@ export async function openPlanner(store, lang, page = null) {
     dirty = true;
 
     clearTimeout(timeout);
-    timeout = setTimeout(flush, 650);
+    timeout = setTimeout(flush, navigator.onLine ? 650 : 0);
   }
   function flush() {
     clearTimeout(timeout);
@@ -2171,12 +2144,14 @@ export async function openPlanner(store, lang, page = null) {
       if (drag) moveDraggedTask(key);
     };
   }
-  const later = t("На будущее", "Someday"),
+  const inbox = t("Входящие", "Inbox"),
+    later = t("На будущее", "Someday"),
     projects = t("Проекты", "Projects");
   const monthKey = (d) => "m" + d.slice(0, 7),
     weekKey = (d) => "w" + monday(d);
   function label(k) {
     if (!k) return t("Без даты", "Unscheduled");
+    if (k === "inbox") return inbox;
     if (k === "later") return later;
     if (k.startsWith("m"))
       return dateText(k.slice(1) + "-01", { month: "long", year: "numeric" });
@@ -2274,13 +2249,17 @@ export async function openPlanner(store, lang, page = null) {
     if (projectId) model = connect(model, task.id, projectId, "partOf");
     else if (!task.slot) task.slot = "later";
   }
-  function edit(task, anchor, point) {
+  function edit(task, anchor, point, review) {
     const menu = add(dialog, "dialog", null, "taskMenu");
-    menu.setAttribute("aria-label", task.title);
+    menu.setAttribute("aria-label", review?.length > 1 ? t("Выбрано · ", "Selected · ") + review.length : task.title);
     menu.tabIndex = -1;
     menu.onclose = () => menu.remove();
     const project = projectFor(task);
     function apply(slot, repeat = false) {
+      if (review) {
+        if (reviewTasks(review, slot)) menu.close();
+        return;
+      }
       const target = repeat
         ? { ...task, id: crypto.randomUUID(), done: false }
         : task;
@@ -2328,7 +2307,7 @@ export async function openPlanner(store, lang, page = null) {
       position();
     }
     function choice(key, name) {
-      if (key !== task.slot) button(menu, name, () => apply(key));
+      if (key !== task.slot || review?.some(item => item.slot !== key)) button(menu, name, () => apply(key));
     }
     function dates() {
       page();
@@ -2343,8 +2322,12 @@ export async function openPlanner(store, lang, page = null) {
       choice(weekKey(selected), label(weekKey(selected)));
       choice(weekKey(shift(selected, 7)), label(weekKey(shift(selected, 7))));
       choice(monthKey(selected), label(monthKey(selected)));
-      choice("later", later);
-      if (project)
+      if (!review) {
+        if (page) choice("inbox", inbox);
+        choice("later", later);
+      }
+      if (review) button(menu, t("Без даты", "Unscheduled"), () => apply(""));
+      else if (project)
         choice("", t("Без даты в проекте", "Unscheduled in project"));
       back();
     }
@@ -2419,6 +2402,13 @@ export async function openPlanner(store, lang, page = null) {
         }
         button(menu, t("Перенести", "Move to"), moves).className = "separate";
       } else moves();
+      if (review) {
+        button(menu, t("Без даты", "Unscheduled"), () => apply(""));
+        button(menu, t("Выполнить", "Complete"), () => apply("done")).className = "separate";
+        button(menu, t("Удалить", "Delete"), () => apply("delete")).className = "reviewDelete";
+        position();
+        return;
+      }
       if (anchor.classList.contains("taskDue")) {
         position();
         return;
@@ -2482,7 +2472,7 @@ export async function openPlanner(store, lang, page = null) {
       button(menu, t("Повторить завтра", "Repeat tomorrow"), () =>
         apply(shift(today, 1), true),
       );
-      if (task.slot === "later" && !projectFor(task) && !task.done)
+      if (["later","inbox"].includes(task.slot) && !projectFor(task) && !task.done)
         button(menu, t("Сделать проектом", "Turn into project"), () => {
           if (task.note) {
             task.entries = [{ date: "", text: task.note }];
@@ -3014,7 +3004,8 @@ export async function openPlanner(store, lang, page = null) {
             : label(item.slot),
         () => {
           const k = item.slot;
-          if (k === "later") {
+          if (k === "later" || k === "inbox") {
+            horizon = k;
             mode = "later";
             render();
             return;
@@ -4353,52 +4344,112 @@ export async function openPlanner(store, lang, page = null) {
     draw();
   }
   let pendingOpen = false;
+  function reviewTasks(items, action) {
+    if (!items.length || items.some(item => index.get(item.id) !== item || item.done)) return false;
+    const count = items.length;
+    if (action === "delete") {
+      const prompt = count === 1
+        ? t("Удалить дело «", "Delete “") + items[0].title + t("»?", "”?")
+        : t("Удалить выбранные дела (", "Delete selected tasks (") + count + ")?";
+      if (!confirm(prompt + (items.some(item => item.money)
+        ? t(" Связанные суммы тоже удалятся.", " Associated amounts will also be deleted.") : ""))) return false;
+      for (const item of items) model = removeItem(model, item.id);
+    } else if (action === "done") {
+      for (const item of items) model = setTaskDone(model, item, true, index);
+    } else {
+      // The scheduled slot is independent of a deadline and project membership.
+      const moves = items.map(item => ({
+        item, before: item.slot, after: action || (projectFor(item) ? "" : "later"),
+      })).filter(move => move.before !== move.after);
+      if (moves.length) {
+        clearTimeout(hideUndo);
+        toast.textContent = label(action) + (count > 1 ? " · " + moves.length : "") + " ";
+        button(toast, t("Отменить", "Undo"), () => {
+          toast.replaceChildren();
+          for (const {item, before, after} of moves) {
+            if (index.get(item.id) === item && item.slot === after) item.slot = before;
+          }
+          refresh();
+        });
+        hideUndo = setTimeout(() => toast.replaceChildren(), 5000);
+        for (const {item, after} of moves) item.slot = after;
+      }
+    }
+    refresh();
+    return true;
+  }
   function pendingTasks(parent, today) {
-    const entries = model.items.filter(
-      (item) =>
-        item.type === "task" &&
-        !item.done &&
-        item.slot !== today &&
-        ((/^\d{4}-/.test(item.slot) && item.slot < today) ||
-          (item.due && item.due <= today)),
-    );
+    const entries = pendingForDay(model.items, today, shift);
     if (!entries.length) return;
     const fold = add(parent, "details", null, "pendingTasks");
     fold.open = pendingOpen;
     fold.ontoggle = () => {
       if (fold.isConnected) pendingOpen = fold.open;
+      if (!fold.open && selecting) toggleMode();
     };
-    add(
-      fold,
-      "summary",
-      t("Незавершённые", "Unfinished") + " · " + entries.length,
-    );
-    for (const item of entries.sort((a, b) =>
-      (a.due || a.slot).localeCompare(b.due || b.slot),
-    )) {
+    add(fold, "summary", t("Незавершённые", "Unfinished") + " · " + entries.length);
+    const tools = add(fold, "div", null, "reviewTools");
+    const selection = new Set();
+    let selecting = false;
+    const rows = [];
+    const all = button(tools, "", () => {
+      const select = selection.size !== entries.length;
+      selection.clear();
+      if (select) for (const item of entries) selection.add(item);
+      update();
+    });
+    const actions = button(tools, "", () => {
+      const items = entries.filter(item => selection.has(item));
+      if (items.length) edit(items[0], actions, null, items);
+    });
+    const toggle = button(tools, "", toggleMode);
+    function toggleMode() {
+      selecting = !selecting;
+      selection.clear();
+      update();
+    }
+    function update() {
+      fold.classList.toggle("selecting", selecting);
+      toggle.textContent = selecting ? t("Отмена", "Cancel") : t("Выбрать", "Select");
+      all.textContent = selection.size === entries.length ? t("Снять все", "Deselect all") : t("Выбрать все", "Select all");
+      all.hidden = actions.hidden = !selecting;
+      actions.textContent = t("Действия", "Actions") + " · " + selection.size;
+      actions.disabled = !selection.size;
+      for (const {item, check, title} of rows) {
+        check.checked = selection.has(item);
+        check.setAttribute("aria-label", (selecting ? t("Выбрать · ", "Select · ") : t("Завершить · ", "Complete · ")) + item.title);
+        title.setAttribute("aria-label", (selecting ? "" : t("Перенести · ", "Move · ")) + item.title);
+      }
+    }
+    for (const item of entries) {
       const line = add(fold, "div", null, "pendingRow");
+      const check = add(line, "input");
+      check.type = "checkbox";
+      check.onchange = () => {
+        if (!selecting) return reviewTasks([item], "done");
+        if (check.checked) selection.add(item);
+        else selection.delete(item);
+        update();
+      };
       const caption = add(line, "div");
-      add(caption, "span", item.title);
-      add(
-        caption,
-        "small",
-        item.due && item.due <= today
-          ? t("Срок · ", "Due · ") + label(item.due)
-          : label(item.slot),
-      );
+      const title = button(caption, item.title, () => selecting ? check.click() : edit(item, title, null, [item]));
+      title.className = "pendingTitle";
+      rows.push({item,check,title});
+      const overdue = item.due && item.due <= today;
+      const labels = [];
+      if (item.slot && item.slot !== "later" && (!overdue || item.slot !== item.due)) labels.push(label(item.slot));
+      if (overdue) labels.push(t("Срок · ", "Due · ") + label(item.due));
+      add(caption, "small", labels.join(" · "));
       for (const [date, text] of [
         [today, t("Сегодня", "Today")],
         [shift(today, 1), t("Завтра", "Tomorrow")],
       ]) {
         if (item.slot === date) continue;
-        const move = button(line, text, () => {
-          rememberMove(item, date);
-          item.slot = date;
-          refresh();
-        });
+        const move = button(line, text, () => reviewTasks([item], date));
         move.setAttribute("aria-label", text + " · " + item.title);
       }
     }
+    update();
   }
   function projectDeadlines(parent, date, range) {
     if (
@@ -4878,7 +4929,7 @@ export async function openPlanner(store, lang, page = null) {
   }
   let horizon = "week";
   const destination = () => horizon === "week" ? weekKey(selected)
-    : horizon === "month" ? monthKey(selected) : "later";
+    : horizon === "month" ? monthKey(selected) : horizon;
   function emptyView(parent, icon, heading, detail, actions = []) {
     const view = add(parent, "div", null, "emptyView");
     glyph(view, icon);
@@ -4911,17 +4962,17 @@ export async function openPlanner(store, lang, page = null) {
         "Add a task with a date and time, or start with an event or a journal entry."), actions);
   }
   function periodTasks(center) {
-    const periods = add(center, "div", null, "switches horizons");
-    for (const [key, name] of [["week", t("Неделя", "Week")], ["month", t("Месяц", "Month")], ["later", later]]) {
+    const periods = add(center, "div", null, "switches horizons taskHorizons");
+    for (const [key, name] of [["inbox", inbox], ["week", t("Неделя", "Week")], ["month", t("Месяц", "Month")], ["later", later]]) {
       const tab = button(periods, name, () => {
         horizon = key;
         render();
       });
       tab.setAttribute("aria-pressed", String(key === horizon));
-      drop(tab, key === "week" ? weekKey(selected) : key === "month" ? monthKey(selected) : "later");
+      drop(tab, key === "week" ? weekKey(selected) : key === "month" ? monthKey(selected) : key);
     }
     const group = add(center, "div", null, "period");
-    if (horizon !== "later") {
+    if (horizon === "week" || horizon === "month") {
       const month = horizon === "month";
       const bar = add(group, "div", null, "periodBar");
       add(bar, "h2", month ? label(destination()) : title.textContent);
@@ -4937,7 +4988,8 @@ export async function openPlanner(store, lang, page = null) {
     tasks(group, destination());
     if (!model.items.some(i => i.type === "task" && i.slot === destination()))
       emptyView(group, "check", t("Здесь пока нет задач", "No tasks here yet"),
-        horizon === "later" ? t("Оставьте здесь дела, к которым хотите вернуться позже.", "Keep tasks here that can wait.")
+        horizon === "inbox" ? t("Запишите задачу без даты. День можно выбрать позже.", "Capture a task now and choose a day later.")
+        : horizon === "later" ? t("Оставьте здесь дела, к которым хотите вернуться позже.", "Keep tasks here that can wait.")
         : horizon === "week" ? t("Сюда попадают дела на неделю без привязки к дню.", "Add tasks for this week without choosing a day.")
         : t("Запланируйте дело на месяц, а день выберите позже.", "Plan for the month and choose a day later."),
         [[t("Добавить задачу", "Add task"), focusEntry, "plus"]]);
@@ -4945,6 +4997,7 @@ export async function openPlanner(store, lang, page = null) {
   function collectionEntry(parent = quickBar) {
     const project = mode === "projects";
     const hint = project ? t("Новый проект", "New project")
+      : horizon === "inbox" ? t("Добавить во входящие", "Add to inbox")
       : horizon === "week" ? t("Добавить на неделю", "Add to week")
       : horizon === "month" ? t("Добавить на месяц", "Add to month")
       : t("Добавить на будущее", "Add for later");
@@ -4965,7 +5018,7 @@ export async function openPlanner(store, lang, page = null) {
         if (task.slot !== slot) savedElsewhere(task.slot);
         quickBar.querySelector(".message")?.focus();
       }
-    }, project ? "newProject" : "periodTask");
+    }, project ? "newProject" : horizon === "inbox" ? "inboxTask" : "periodTask");
     form.className = "collectionEntry";
     const input = form.querySelector("input");
     input.className = "message";
@@ -5080,7 +5133,7 @@ export async function openPlanner(store, lang, page = null) {
     return !closeDocument &&
       !drafts.size &&
       !root.querySelector(
-        ".moneyEditor,.calendarEvent,.inlineTask,.editing:not(.quickTask),.writing,dialog[open]",
+        ".moneyEditor,.calendarEvent,.inlineTask,.editing:not(.quickTask),.writing,dialog[open],.pendingTasks.selecting",
       ) &&
       !root.activeElement?.matches("input,textarea,[contenteditable]");
   }
@@ -5641,6 +5694,24 @@ export async function openPlanner(store, lang, page = null) {
     window.addEventListener("hourzo-layout", markDate);
     window.addEventListener("hourzo-painted", markDate);
     page.updateTasks?.(model);
+    close.focusInbox = () => {
+      mode = "later";
+      horizon = "inbox";
+      focusedDay = false;
+      dialog.scrollTop = 0;
+      render();
+      focusEntry();
+    };
+    close.focusTask = () => {
+      if (closeDocument || root.querySelector(
+        ".moneyEditor,.calendarEvent,.inlineTask,.editing:not(.quickTask),.writing,dialog[open],:popover-open",
+      )) return;
+      // Do not silently redate a draft when the user returns from another view.
+      const target = drafts.has("quickTask") ? selected : localDate();
+      if (mode !== "stream" || selected !== target) selectInFeed(target);
+      closeQuickMenus();
+      focusEntry();
+    };
     close.showDate = (date) => {
       if (dialog.classList.contains("writing"))
         body.querySelector('.expand[aria-expanded="true"]')?.click();
@@ -5666,9 +5737,18 @@ export async function openPlanner(store, lang, page = null) {
   dialog.focus({ preventScroll: true });
   render();
   window.addEventListener("beforeunload", unload);
+  // A digest can be opened alongside the planner on wide screens.
+  window.addEventListener("hourzo-reminder-edit", ({detail}) => {
+    if (dirty || running || !canRefresh()) return;
+    previous = detail;
+    model = editablePlanner(previous);
+    index = workspaceIndex([],model);
+    moveLegacyNotes();
+    render();
+  }, {signal});
   if (cached) {
     // Refresh in the background, without replacing edits made since opening.
-    store.load().then(fresh => {
+    loadPlanner().then(fresh => {
       if (lifetime.signal.aborted) return;
       if (fresh.locked) return location.reload();
       if (dirty || running || previous !== mine.planner || !canRefresh()) return;
@@ -5792,9 +5872,9 @@ aside>div+div{padding-top:6px}
 .currentDay{margin-bottom:20px}
 article>details{margin:8px 0 16px}
 .task{gap:10px;padding:4px 0;min-height:38px}
-:is(.task,.appointment) input{appearance:none;flex:none;border-radius:5px;margin:0;border:1.5px solid light-dark(#afb6c0,#797e88);display:grid;place-items:center;padding:0}
-:is(.task,.appointment) input:checked{background:var(--accent);border:0}
-:is(.task,.appointment) input:checked:after{content:"";width:8px;height:4px;border:solid var(--paper);border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg)}
+:is(.task,.appointment,.pendingRow) input{appearance:none;flex:none;border-radius:5px;margin:0;border:1.5px solid light-dark(#afb6c0,#797e88);display:grid;place-items:center;padding:0}
+:is(.task,.appointment,.pendingRow) input:checked{background:var(--accent);border:0}
+:is(.task,.appointment,.pendingRow) input:checked:after{content:"";width:8px;height:4px;border:solid var(--paper);border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg)}
 .task>button{opacity:.7}
 .task>button:hover{opacity:1}
 form button{order:-1;padding:4px 2px}
@@ -6528,10 +6608,20 @@ button:active:not(:disabled){opacity:.68}
 [role=region].projects .bookHead .glyph{width:17px;height:17px;display:block}
 [role=region].projects .projectNotes>div{padding:8px 12px 12px;margin:6px 0 10px;overflow-wrap:anywhere}
 [role=region].projects .noteBody{font:400 15px/22px var(--ui)}
-[role=region] .pendingTasks{margin:8px 4px 16px}
+[role=region] .pendingTasks{margin:8px 4px 16px;position:relative}
+[role=region] .pendingTasks[open]:not(.selecting) summary{padding-right:76px}
+[role=region] .reviewTools{display:flex;flex-wrap:wrap;align-items:center;gap:4px;justify-content:space-between}
+[role=region] .pendingTasks:not(.selecting) .reviewTools{position:absolute;right:0;top:0}
+[role=region] .reviewTools button{min-height:30px;padding:4px 5px;font:500 13px/20px var(--ui);color:var(--accent)}
+[role=region] .reviewTools button:disabled{color:var(--muted)}
+[role=region] .reviewTools button[hidden],[role=region] .selecting .pendingRow>button{display:none}
+[role=region] .taskMenu .reviewDelete{color:light-dark(#b73732,#ff948b)}
+[role=region] .selecting .pendingRow .pendingTitle{width:100%}
 [role=region] .pendingTasks summary{cursor:pointer;font:500 14px/30px var(--ui);color:var(--ink)}
 [role=region] .pendingRow{display:flex;gap:8px;align-items:center;padding:6px 0;font:400 15px/21px var(--ui)}
 [role=region] .pendingRow div{flex:1;min-width:0;overflow-wrap:anywhere}
+[role=region] .pendingTasks:not(.selecting) .pendingRow input{border-radius:50%}
+[role=region] .pendingRow .pendingTitle{display:block;color:var(--ink);text-align:left;padding:0;font:inherit;overflow-wrap:anywhere;max-width:100%}
 [role=region] .pendingRow small{color:var(--muted);font:400 13px/20px var(--ui)}
 [role=region] .pendingRow button{padding:6px 3px;font:500 13px/20px var(--ui)}
 [role=region] .doneFold summary{cursor:pointer;font:400 13px/30px var(--ui);color:var(--muted)}
@@ -6576,6 +6666,8 @@ button:active:not(:disabled){opacity:.68}
 .periodBar h2:first-letter{text-transform:uppercase}
 
 [role=region] .horizons{width:fit-content;margin:0;background:transparent;padding:0;gap:2px}
+[role=region] .taskHorizons{max-width:100%;flex-wrap:wrap}
+@media(max-width:420px){[role=region] .taskHorizons.horizons button{padding-inline:5px;font-size:13px}}
 [role=region] .horizons button[aria-pressed=true]{background:var(--tabs-bg);box-shadow:none}
 [role=region] .horizons button{flex:auto;font:500 14px/20px var(--ui);padding:4px 8px;border-radius:7px}
 .quickBar .quickTask.editing{grid-area:1/1/2/4;position:relative;box-shadow:0 0 0 6px var(--paper);margin:0;background:var(--tabs-bg);border-radius:10px;padding:4px 7px}

@@ -7,8 +7,9 @@ export function privateSession(
   actor,
   send = globalThis.fetch,
   onVerified,
+  initialDocument,
 ) {
-  let doc;
+  let doc = initialDocument;
   async function call(body) {
     const res = await send(base + "private", {
       method: "POST",

@@ -752,6 +752,9 @@ function renderMobile(free, tasks) {
   root.replaceChildren();
   grid.replaceChildren();
   root.classList.remove("seasonOverview","calendarDay");
+  // Avoid attaching the legacy create-on-tap handler while the trusted
+  // workspace is restoring a draft. hourzo-day-ready redraws the grid.
+  if (globalThis.planimo?.needsWorkspace && !globalThis.planimo.drawCalendarDay) return;
   if (mobile.matches && !state.printing && state.view && !state.focus &&
       globalThis.planimo?.drawCalendarDay && !state.free && state.compare === null && !state.big)
     return seasonMonths(root, tasks);

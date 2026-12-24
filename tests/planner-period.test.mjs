@@ -8,6 +8,7 @@ import {
   moneyEntries,
   collectPeriod,
   nextTask,
+  pendingForDay,
   period,
 } from "../apps/web/planner-period.js";
 
@@ -153,4 +154,36 @@ test("project payments migrate once and task amounts follow their owner", () => 
   assert.equal(payment().date, "2027-02-08");
   task.money.planned = false;
   assert.equal(payment().date, "2027-01-31");
+});
+
+test("morning review waits for the whole week or month and keeps original slots", () => {
+  const tasks = Object.freeze(
+    ["w2027-12-27", "m2027-12", "2027-12-31", "m2028-01", "later", ""].map(
+      (slot) => Object.freeze({ type: "task", slot }),
+    ),
+  );
+  const slots = (today) =>
+    pendingForDay(tasks, today, shift).map((item) => item.slot);
+  assert.deepEqual(slots("2027-12-31"), []);
+  assert.deepEqual(slots("2028-01-02"), ["m2027-12", "2027-12-31"]);
+  assert.deepEqual(slots("2028-01-03"), [
+    "m2027-12",
+    "2027-12-31",
+    "w2027-12-27",
+  ]);
+});
+
+test("morning review shows due tasks once, omitting completed and today's tasks", () => {
+  const today = "2028-02-29";
+  const task = { type: "task", slot: "later", due: today };
+  const previous = { ...task, slot: "2028-02-28", due: "2028-03-01" };
+  const items = [
+    task,
+    { ...task, slot: today },
+    { ...task, done: true },
+    { ...task, type: "project" },
+    { ...task, due: "2028-03-01" },
+    previous,
+  ];
+  assert.deepEqual(pendingForDay(items, today, shift), [previous, task]);
 });

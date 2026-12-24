@@ -1,6 +1,9 @@
 import { familyAvatars } from "../../shared/avatars.js";
 import { installClearance } from "./clearance.js";
 import {securityUI} from "./security.js";
+import { offlineIdentity, offlineEnabled, rememberOffline, forgetOffline, prepareShell } from "./offline.js";
+import { restoreOffline } from "./trusted.js";
+import { pushClient, signOutAlerts } from "./push-client.js";
 import { node, select, calendarPreferences, mountSettings, settingsChoices } from "./calendar-settings.ts";
 type Role = "owner" | "admin" | "member" | "viewer";
 type Family = { name: string; id: string; role: Role };
@@ -61,6 +64,11 @@ async function request<T = any>(
         }
       : {}),
   });
+  const signedOut = res.ok && (path === "/auth/sign-out" ||
+    (path === "/account" && method === "DELETE"));
+  if (signedOut || res.status === 401 ||
+      (res.status === 403 && path.startsWith("/families/"))) forgetOffline();
+  if (signedOut) await signOutAlerts().catch(() => {});
   if (res.status === 401 && path === "/me") return null as T;
   if (res.status === 409 && path.endsWith("/invite"))
     throw Error(
@@ -195,9 +203,14 @@ async function login() {
   for (const service of ["Google"])
     if (providers[service.toLowerCase()])
       button(root, t("Continue with ", "Войти через ") + service, async () => {
+        const callback = new URL("/", location.origin);
+        const year = query.get("year");
+        if (validYear(year)) callback.searchParams.set("year", year);
+        const launch = query.get("open");
+        if (launch === "task" || launch === "inbox") callback.searchParams.set("open", launch);
         const { url } = await request("/auth/sign-in/social", {
           provider: service.toLowerCase(),
-          callbackURL: location.origin + "/" + (validYear(query.get("year")) ? "?year=" + query.get("year") : ""),
+          callbackURL: callback.href,
         });
         location.assign(url);
       });
@@ -265,6 +278,7 @@ async function login() {
   );
 }
 function enter(id: string) {
+  if (offlineIdentity()?.family !== id) forgetOffline();
   localStorage.family = id;
   location.assign("/");
 }
@@ -728,6 +742,35 @@ function settings(me: Me, f: Family, details: Details) {
     node("summary", install, t("Add to Home Screen", "На экран «Домой»"));
     node("small", install, t("In Safari, tap Share → Add to Home Screen. In Chrome on Android, open ⋮ → Add to Home screen. You may need to confirm this device again.", "В Safari нажмите «Поделиться» → «На экран Домой». В Chrome на Android откройте ⋮ → «Добавить на главный экран». При первом запуске может понадобиться повторное подтверждение."));
   }
+  const active = session;
+  if (active && "serviceWorker" in navigator && "locks" in navigator && "caches" in window) {
+    const box = node("details", preferences);
+    node("summary", box, t("Offline access", "Доступ без интернета"));
+    node("small", box, t(
+      "Anyone using this browser can open the calendar and planner for 7 days after your last online visit. Use only on your own device.",
+      "Любой, кто пользуется этим браузером, сможет открыть календарь и ежедневник в течение 7 дней после последнего входа онлайн. Включайте только на личном устройстве.",
+    ));
+    const label = () => offlineEnabled(active.device) ? t("Disable offline access","Отключить доступ") : t("Enable offline access","Включить доступ");
+    const toggle = button(box, label(), async () => {
+      if (offlineEnabled(active.device)) forgetOffline();
+      else {
+        try {
+          await prepareShell();
+          await rememberOffline(active,me,f,details);
+          await active.resume();
+          if (!offlineEnabled(active.device)) throw Error();
+        } catch {
+          forgetOffline();
+          state.textContent=t("Could not save. Check your connection.","Не удалось сохранить. Проверьте подключение.");
+          return;
+        }
+      }
+      state.textContent="";
+      toggle.textContent=label();
+    });
+    const state=node("small",box);
+    state.setAttribute("role","status");
+  }
   const calendars = node("details", bottom);
   node("summary", calendars, t("Calendars", "Календари"));
   for (const fam of me.families)
@@ -871,8 +914,18 @@ function settings(me: Me, f: Family, details: Details) {
 async function init() {
   document.documentElement.lang = lang;
   document.documentElement.dataset.theme = localStorage.getItem("hourzo.theme") || "auto";
-  const me = await request<Me>("/me");
-  if (!me) return login();
+  let offline: Awaited<ReturnType<typeof restoreOffline>> | undefined;
+  let me: Me;
+  try {
+    me = await request<Me>("/me");
+  } catch (error) {
+    const identity = offlineIdentity();
+    if (!(error instanceof TypeError) || !identity || sessionStorage.invite || sessionStorage.hourzoPair)
+      throw Error(t("Connect to the internet to sign in.","Для входа подключитесь к интернету."));
+    offline = await restoreOffline(identity);
+    me = offline.me;
+  }
+  if (!me) { forgetOffline(); return login(); }
   lang = me.prefs.lang || lang;
   document.documentElement.lang = lang;
   if (sessionStorage.invite) {
@@ -929,6 +982,8 @@ async function init() {
   }
   const f =
     me.families.find((x) => x.id === localStorage.family) || me.families[0];
+  const identity = offlineIdentity();
+  if (identity && (identity.uid!==me.id || identity.family!==f?.id)) forgetOffline();
   if (!f) {
     create(me);
     button(
@@ -955,16 +1010,20 @@ async function init() {
     style.as = "style";
     style.href = "/calendar.css";
   }
-  const details = await request<Details>(api);
+  const details: Details = offline?.details ?? await request<Details>(api);
   if(!details.active&&f.role==="owner"&&f.name===setupName)return create(me,f);
-  const fragment = query.has("settings") ? null :
+  const fragment = !offline && query.has("settings") ? null :
     fetch("/" + lang + ".html").then(r => r.text()).catch(() => null);
   if(details.active){
-    session=await security.unlock(f,me,details,qr);
+    session=offline?.session ?? await security.unlock(f,me,details,qr);
+    if (!offline && session && offlineEnabled(session.device)) {
+      await rememberOffline(session,me,f,details).catch(()=>{});
+      prepareShell().catch(()=>{});
+    }
     if(!session)return;
   }
   sessionStorage.removeItem("hourzoPair");
-  if (query.has("settings")) {
+  if (!offline && query.has("settings")) {
     settingsChoices(root, document.body, t);
     window.onkeydown = (e) => {
       if (e.key === "Escape" && !e.isComposing) closeSettings();
@@ -977,7 +1036,9 @@ async function init() {
     planimo: {
       viewKey: "hourzo.mobile." + me.id + "." + f.id,
       api: "/api" + api + "/",
+      needsWorkspace: !!session,
       transport:session?.transport,
+      reminders: session ? pushClient(session,lang) : undefined,
       calendarYear: session?.calendarYear,
       rememberYear: (year: number) => restoreYear(me.id, f.id, year),
       actor: me.name,
@@ -1009,11 +1070,50 @@ async function init() {
   const more = document.querySelector<HTMLButtonElement>("#more")!;
   more.disabled = true;
   await import("/" + lang + ".js");
-  more.disabled = false;
   if (session) {
+    const sync = node("div", document.body, "", "plannerSync");
+    sync.setAttribute("role","status");
+    let message = "";
+    let otherYears: number[] = [];
+    let resolveConflict: (()=>Promise<void>) | undefined;
+    function showSync() {
+      sync.textContent = message || (navigator.onLine ? "" : t("Offline","Без интернета"));
+      if (otherYears.length) {
+        sync.append(" " + t("Unsynced calendar changes. Open year", "Не все правки календаря сохранены. Откройте год"));
+        for (const year of otherYears)
+          button(sync, String(year), () => location.assign("/?year="+year));
+      }
+      const resolve = resolveConflict;
+      if (resolve && navigator.onLine) button(sync,t("Use server version","Открыть серверную версию"),async()=>{
+        if (!confirm(t("Discard this device’s unsynced planner changes and reload?","Удалить несинхронизированные правки ежедневника на этом устройстве и перезагрузить страницу?"))) return;
+        try {
+          await resolve();
+          location.reload();
+        } catch {
+          alert(t("Could not switch. Reload and check your edits.","Не удалось переключиться. Обновите страницу и проверьте правки."));
+        }
+      });
+    }
+    addEventListener("hourzo-planner-sync", event => {
+      const {state,useServer} = (event as CustomEvent).detail;
+      resolveConflict = useServer;
+      message = state==="conflict" ? t("Planner conflict. Local edits kept. Copy them before switching to the server version.","Конфликт в ежедневнике. Сохранена местная версия. Скопируйте правки перед переходом к серверной версии.") :
+        state==="pending" ? t("Planner saved on this device. Waiting to sync.","Ежедневник сохранён на устройстве. Ждём синхронизации.") :
+        state==="backup" ? t("Offline copy unavailable","Не удалось обновить копию на устройстве") : "";
+      showSync();
+    });
+    addEventListener("offline",showSync);
+    addEventListener("online",showSync);
+    showSync();
+    session.resumeCalendar?.((years: number[]) => {
+      otherYears = years;
+      showSync();
+    });
+    const initialPlanner = await session.resume?.().catch(()=>null);
     const { workspaceNav } = await import("./workspace-nav.js");
-    await workspaceNav({ store: session.wishes, uid: me.id, members: details.members, viewer, lang });
+    await workspaceNav({ store: session.wishes, initialPlanner, uid: me.id, members: details.members, viewer, lang });
   }
+  more.disabled = false;
 }
 init().catch(handle);
 export {};

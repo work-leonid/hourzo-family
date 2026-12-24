@@ -87,6 +87,10 @@ export const english = {
   "Изменены с двух сторон — ": "Conflicting changes — ",
   "История изменений": "History",
   "Каждую неделю": "Weekly",
+  "Календарь снова изменился. Твои правки остались здесь.":
+    "The calendar changed again. Your edits are still here.",
+  "Одни и те же события изменены с двух сторон. Нажми «Повторить», чтобы проверить правки.":
+    "Some events changed on both devices. Choose Retry to review your changes.",
   "Календарь изменился в другой вкладке. Твои правки остались здесь.":
     "Someone edited the calendar. Your changes are still here.",
   "Календарь изменился. Закрой историю, дождись синхронизации и открой её снова.":

@@ -5,7 +5,7 @@ import { readYear } from "../../packages/private/document.js";
 // to this browser. No account tokens, key material or event text in the index.
 export function archive(device) {
   const scope = device.family + "/" + device.info.id + "/";
-  async function access(key, change) {
+  async function access(key, change, list = false) {
     const db = await new Promise((resolve, reject) => {
       const r = indexedDB.open("hourzo-archive", 1);
       r.onupgradeneeded = () => r.result.createObjectStore("copies");
@@ -16,7 +16,11 @@ export function archive(device) {
       return await new Promise((resolve, reject) => {
         const tx = db.transaction("copies", change ? "readwrite" : "readonly");
         const store = tx.objectStore("copies");
-        const req = store.get(scope + key);
+        const req = list
+          ? store.getAllKeys(
+              IDBKeyRange.bound(scope + key + "2000", scope + key + "2099"),
+            )
+          : store.get(scope + key);
         let result;
         req.onsuccess = () => {
           result = req.result;
@@ -49,6 +53,13 @@ export function archive(device) {
       revision: packet.revision,
       read: async (y) => readYear(await unseal(packet, device), y).plans,
     }));
+  }
+  async function queuedYears() {
+    const keys = await access("draft/", undefined, true);
+    return keys
+      .map((key) => key.slice((scope + "draft/").length))
+      .filter((key) => /^20[0-9]{2}$/.test(key))
+      .map(Number);
   }
   const versions = new Map();
   async function draft(y, data) {
@@ -83,5 +94,10 @@ export function archive(device) {
     versions.set(key, packet.jwe.tag);
     return verified.data;
   }
-  return { save, snapshots, draft };
+  async function latest() {
+    const [copy] = (await access("verified")) || [];
+    if (!copy) throw Error("Missing calendar snapshot");
+    return unseal(copy.packet, device);
+  }
+  return { save, snapshots, draft, latest, queuedYears };
 }
