@@ -1,3 +1,4 @@
+import { birthdayLabel, topic } from "../shared/events.js";
 import { iso } from "../shared/dates.js";
 import {
   $,
@@ -17,6 +18,13 @@ import { state } from "./state.js";
 import { selected } from "./filters.js";
 import { openEdit } from "./editor.js";
 
+// The planner reads its own projected copy, while the board assigns colours
+// to the live objects to disambiguate overlapping events.
+if (globalThis.planimo)
+  globalThis.planimo.eventColor = (plan, y) => {
+    const live = y === year && plan.id && state.plans.find(p => p.id === plan.id);
+    return eventColors(live || plan)[2];
+  };
 const agenda = $("#agenda");
 let previewDay = null;
 const calendarDays = new Map();
@@ -96,7 +104,10 @@ export function drawCalendarDate(root, d, close) {
     events:(calendarDays.get(d) || []).map(({id,tentative}) => {
       const plan = state.plans[id];
       return {
-        text:describe(plan,tentative,d).filter(Boolean).join(" · "),
+        text:topic(plan) === 6
+          ? [tentative ? "≈" : "", plan.name].filter(Boolean).join(" ") + " · " +
+            [birthdayLabel(plan, year, document.documentElement.lang), plan.time, plan.timeZone, ...plan.people || []].filter(Boolean).join(" · ")
+          : describe(plan,tentative,d).filter(Boolean).join(" · "),
         color:eventColors(plan)[2],
         time:plan.time,
         edit:e => edit(id,e),

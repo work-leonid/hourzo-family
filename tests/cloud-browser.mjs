@@ -61,8 +61,7 @@ try {
   await a.locator("input[type=file]").setInputFiles(backup);
   await a.waitForSelector("#board .row");
   const years = await a.locator("#year option").evaluateAll(options => options.map(o=>o.value));
-  await a.click("#planner");
-  await a.locator("[data-planner-root] .quickTask").waitFor();
+  await a.locator("[data-planner-root] .homePlus").waitFor();
   await a.click("#planner");
   await a.locator("[data-planner-root]").waitFor({state: "detached"});
   const originalDocument = await a.evaluateHandle(() => document);
@@ -88,7 +87,7 @@ try {
   assert(await originalDocument.evaluate(doc => doc === document));
   const plannerStart = performance.now();
   await a.click("#planner");
-  await a.locator("[data-planner-root] .quickTask").waitFor();
+  await a.locator("[data-planner-root] .homePlus").waitFor();
   console.log("Planner reopen with API held (ms)", Math.round(performance.now() - plannerStart));
   held.resolve();
   await a.unrouteAll({ behavior: "wait" });
@@ -213,6 +212,7 @@ try {
   await a.getByText("Connect",{exact:true}).click();
   await a.locator(".settings").waitFor({state:"hidden"});
 
+  await b.locator("#dayNavigation [data-section=calendar]").click({timeout:15000});
   await b.waitForSelector("#mobileMonth button", {timeout:15000});
   assert.equal(a.url(), origin + "/?year=2027");
   await b.goto(origin + "/?year=2027&month=6");
@@ -302,6 +302,7 @@ try {
   assert.equal(await phone.locator(".pair-code").textContent(),await a.locator(".qr-check .pair-code").textContent());
   assert.equal(await phone.locator("#mobileDays button").count(),0);
   await a.getByText("Codes match · Connect",{exact:true}).click();
+  await phone.locator("#dayNavigation [data-section=calendar]").click({timeout:15000});
   await phone.waitForSelector("#mobileMonth button",{timeout:15000});
   await phone.goto(origin+"/?settings");
   await phone.getByText("Offline access",{exact:true}).click();
@@ -321,6 +322,7 @@ try {
   await phone.locator("#scopeMonthButton").click();
   await phone.locator('#periodPicker [data-month="7"]').click();
   await phone.goto(origin+"/");
+  await phone.locator("#dayNavigation [data-section=calendar]").click({timeout:15000});
   await phone.waitForSelector("#mobileMonth button");
   assert.equal(await phone.locator("#scope select").inputValue(),"7");
   await phone.locator("#mobileMonth button").first().click();

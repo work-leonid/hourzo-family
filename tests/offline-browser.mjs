@@ -56,6 +56,7 @@ try {
   await page
     .locator("input[type=file]")
     .setInputFiles(await (await download).path());
+  await page.locator("#dayNavigation [data-section=calendar]").click();
   await page.locator("#mobileMonth button").first().waitFor();
   await enable();
   await goto("/?open=task");
@@ -115,10 +116,13 @@ try {
     await new Promise((r) => setTimeout(r, 50));
   }
   await goto("/?open=task");
+  await planner.locator(".currentDay").waitFor();
+  await page.evaluate(() => window.planimo.openPlanner("2027-08-01"));
   await planner
     .getByText("Revised event", { exact: true })
     .first()
     .waitFor({ state: "attached" });
+  await page.locator("#dayNavigation [data-section=stream]").click();
   await planner.locator(".doneFold summary").click();
   await planner.getByText("Revised task", { exact: true }).first().waitFor();
   assert(

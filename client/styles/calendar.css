@@ -2631,3 +2631,22 @@ body.planner-split > [data-planner-root][data-writing]{inset:0;width:100%;z-inde
 .briefContent small{display:block;margin-top:2px}
 .briefActions.reminderButtons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 #panel .reminderButtons button{white-space:normal;padding-inline:6px}
+
+#dayNavigation{display:none}
+@media(max-width:700px){
+  body:has(#dayNavigation){--bottom-nav:calc(66px + env(safe-area-inset-bottom))}
+  body:not(.wishes-view):not(:has(>form:not([hidden]),[data-writing],[data-event])) > #dayNavigation{
+    display:flex;position:fixed;inset:auto 0 0;z-index:13;justify-content:space-around;
+    height:var(--bottom-nav);padding:4px 6px env(safe-area-inset-bottom);box-sizing:border-box;
+    background:light-dark(#fcfcf9,#202321);border-top:1px solid light-dark(#e5e8e1,#383a41)
+  }
+  #dayNavigation button{display:flex;flex:1;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+    color:light-dark(#666d68,#b2b9b4);font:500 12px/16px system-ui;background:none;border:0}
+  #dayNavigation button[aria-pressed=true]{color:light-dark(#185c43,#83cbb0);font-weight:650}
+  body.planner-view:has(#dayNavigation)>header{display:none!important}
+  body.planner-view:has(#dayNavigation)>[data-planner-root]{top:0;bottom:var(--bottom-nav)}
+  body.planner-view:has(#dayNavigation)>[data-planner-root]:is([data-writing],[data-event]){bottom:0}
+  body:has(#dayNavigation) #mobileDays{padding-bottom:calc(var(--bottom-nav) + 16px)}
+  body:has(#dayNavigation) #mobileQuick{bottom:calc(var(--bottom-nav) + 12px)}
+  body:has(#dayNavigation) header nav #planner{display:none}
+}

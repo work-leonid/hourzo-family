@@ -24,9 +24,9 @@ try {
       page.on("pageerror", (e) => errors.push(e.message));
       await page.goto(url + "?view=planner");
       const empty = page.locator("[data-planner-root]");
-      await empty.locator(".quickTask").waitFor();
+      await empty.locator(".homePlus").waitFor();
       assert.equal(
-        await empty.locator(".currentDay, .dayEntry, .moreDays").count(),
+        await empty.locator(".dayEntry, .moreDays").count(),
         0,
       );
       assert(
@@ -41,7 +41,7 @@ try {
       await page.click("#more");
       await page.click("#overview");
       assert.equal(await page.locator("[data-planner-root] .task").count(), 0);
-      await empty.locator(".emptyView .emptyActions button").first().waitFor();
+      await empty.locator(".currentDay .addDaily").first().waitFor();
       await empty.locator(".quickMenu").click();
       await empty.locator(".pageTabs").getByText("Проекты", { exact: true }).click();
       const firstProject = empty.locator(".emptyView .collectionEntry");
@@ -86,7 +86,7 @@ try {
       await edit.getByLabel("Время").fill("1345");
       await edit.getByRole("button", { name: "Сохранить" }).click();
       await opened.locator(".eventText").filter({ hasText: "13:45" }).waitFor();
-      await month.locator("header nav button").first().click();
+      await month.locator("#dayNavigation [data-section=calendar]").click();
       await day.locator(".dayEvent").filter({ hasText: "13:45" }).waitFor();
       assert.equal(await day.locator("time").getAttribute("datetime"), "2027-01-08");
       await month.locator("header nav button").nth(1).click();
@@ -103,8 +103,7 @@ try {
         sessionStorage.removeItem("plannerPreview");
         sessionStorage.setItem("fixtureTasks", "1");
       });
-      await page.goto(url);
-      await page.click("#planner");
+      await page.goto(url + "?view=planner");
       const shell = page.locator("[data-planner-root]");
       const tabs = shell.locator(".pageTabs");
       const card = shell.locator(".currentDay");
@@ -114,6 +113,7 @@ try {
       const quick = bar.locator(".message");
       const menu = bar.locator(".quickMenu");
       const datePicker = bar.locator(".quickDate");
+      await bar.locator(".homePlus").click();
       assert(await quick.isVisible());
       assert(await tabs.isHidden());
       assert(await shell.locator(".feedWeek").isHidden());
@@ -126,7 +126,7 @@ try {
       assert(await bar.locator(".taskOptions").isHidden());
       assert(
         (await quick.boundingBox()).width >
-          (await bar.boundingBox()).width - 20,
+          (await bar.boundingBox()).width - 170,
       );
       await bar.locator("button.adjust").click();
       assert(await bar.locator(".taskOptions").isVisible());
@@ -144,13 +144,12 @@ try {
           ".dayAgenda .editableTitle,.dayAgenda .eventText>span,.dayAgenda .anytime",
         )
         .allTextContents();
-      assert.deepEqual(order.slice(0, 6), [
+      assert.deepEqual(order.slice(0, 5), [
         "Созвон с клиентом",
-        "обед",
         "Забрать девочек",
+        "обед",
         "сделать максиму уроки",
-        "Без времени",
-        "Купить молоко",
+        "Найти старые скриншоты",
       ]);
       const lunch = card.getByRole("checkbox", { name: "обед" });
       await lunch.click();
@@ -177,9 +176,8 @@ try {
       await taskRow.click({button:"right"});
       await shell.getByText("Сменить проект", {exact:true}).click();
       await shell.getByText("Убрать из проекта", {exact:true}).click();
-      await card.locator(".dayName").click();
       await taskRow.hover();
-      const addNote = card.locator(".dayActions .note").locator("..");
+      const addNote = card.locator(".dailyNote");
       assert.equal(await addNote.evaluate(el => getComputedStyle(el).opacity), "1");
       await addNote.click();
       await card.getByRole("button",{name:"Развернуть запись"}).click();
@@ -188,8 +186,7 @@ try {
       await fullNote.press("Escape");
       assert.equal(await card.locator(".dock[data-date] .message").inputValue(),"Черновик");
       await card.locator(".dock[data-date] .message").press("Escape");
-      await card.locator(".dayName").click();
-      for (const name of ["Проекты", "Без даты", "Дневник", "Лента"]) {
+      for (const name of ["Проекты", "Без даты", "Дневник", "Обзор"]) {
         await menu.click();
         await tabs.getByText(name, { exact: true }).click();
         assert(await tabs.isHidden());
@@ -198,7 +195,7 @@ try {
           assert(await shell.locator(".reader").isVisible());
         } else assert(await quick.isVisible());
       }
-      assert.equal(await tabs.getByText("Обзор").count(), 0);
+      assert.equal(await tabs.getByText("Обзор").count(), 1);
       const periods = bar.locator(".feedPeriods");
       const geometry = () => Promise.all(
         [bar, quick, menu, datePicker, periods].map(el => el.boundingBox()),
@@ -212,7 +209,7 @@ try {
         await agenda.locator(".dayAgenda .feedTask").first().waitFor();
         assert.deepEqual(await agenda.locator(
           ".dayAgenda .editableTitle,.dayAgenda .eventText>span,.dayAgenda .anytime",
-        ).allTextContents(), order);
+        ).allTextContents().then(items => items.filter(i => i !== "Без времени").sort()), [...order].sort());
         assert(await agenda.locator(".dayText .excerpt").first().isVisible());
         assert.deepEqual(await geometry(), dayLayout);
         assert.equal(await shell.locator(".reviewGroup,.monthExcerpt,.feedTotals").count(), 0);
@@ -234,7 +231,7 @@ try {
       await settings.getByLabel("Вернуться в календарь").click();
       assert.equal(await settings.isVisible(), false);
       await page.reload();
-      if (!page.url().includes("view=planner")) await page.click("#planner");
+      await card.waitFor();
       assert.equal(await card.getByTitle("Изменить или перенести").count(), 0);
       await card.locator(".feedTask").first().click({ button: "right" });
       await shell.getByRole("button", { name: "Сумма", exact: true }).click();
@@ -263,8 +260,8 @@ try {
         .first()
         .waitFor();
       await menu.click();
-      await tabs.getByText("Лента").click();
-      await datePicker.click();
+      await tabs.getByText("Сегодня").click();
+      await card.locator(".dayName").click();
       const weekRange = shell.locator(".focusToggle");
       const strip = shell.locator(".strip");
       assert.equal(await strip.locator("button").count(), 31);
@@ -279,6 +276,7 @@ try {
       await weekRange.click();
       const chosen = strip.locator('button[data-date="2026-12-24"]');
       const date = await chosen.getAttribute("data-date");
+      await bar.locator(".homePlus").click();
       await quick.fill("Задача на выбранный день");
       await datePicker.click();
       await chosen.click();
@@ -288,7 +286,7 @@ try {
       await card
         .getByText("Задача на выбранный день", { exact: true })
         .waitFor();
-      await datePicker.click();
+      await card.locator(".dayName").click();
       assert.equal(
         await card.locator(".stamp time").getAttribute("datetime"),
         date,
@@ -298,7 +296,7 @@ try {
         .getByRole("button", { name: "Сегодня" })
         .click();
       await card.hover();
-      await card.getByRole("button", { name: "Событие", exact: true }).click();
+      await card.getByRole("button", { name: "Добавить событие", exact: true }).click();
       const form = card.locator(".calendarEvent");
       await form.getByLabel("Название события").fill("Встреча в парке");
       await form.getByRole("button", { name: "Добавить" }).click();
@@ -321,7 +319,7 @@ try {
       await details.locator("#time").fill("11:15");
       await details.locator(".planTitle input").fill("Уточнить сроки");
       await details.locator('button[type=submit]').click();
-      await card.locator('.dayName[aria-pressed="true"]').waitFor();
+      await card.locator('.dayName').waitFor();
       const meeting = card.locator(".eventText").filter({hasText:"Уточнить сроки"});
       await meeting.locator("time").filter({hasText:"11:15"}).waitFor();
       await meeting.click();
@@ -341,9 +339,9 @@ try {
       await details.waitFor();
       await page.locator('#board .day[data-day="2"]').click({ force: true });
       await details.waitFor({ state: "detached" });
-      await card.locator('.dayName[aria-pressed="true"]').waitFor();
+      await card.locator('.dayName').waitFor();
       await menu.click();
-      await shell.getByText("Вся лента", { exact: true }).waitFor();
+      await tabs.getByText("Сегодня", { exact: true }).waitFor();
       await page.click("#planner");
       await shell.waitFor({ state: "detached" });
       assert(
@@ -385,45 +383,17 @@ try {
       }
       for (const width of [390, 560, 692]) {
         await page.setViewportSize({ width, height: 780 });
-        const header = page.locator("body > header");
-        const positions = () =>
-          header.locator("h1,.profile,nav button").evaluateAll((nodes) =>
-            nodes.map((node) => {
-              const { x, y, width, height } = node.getBoundingClientRect();
-              return [x, y, width, height];
-            }),
-          );
-        const baseline = await positions();
-        for (const tab of [
-          "nav button:first-child",
-          "nav button:nth-child(2)",
-          "#wishes",
-          "#planner",
-        ]) {
-          await header.locator(tab).click();
-          await header
-            .locator(
-              tab + (tab.startsWith("#") ? '[aria-current="page"]' : ".on"),
-            )
-            .waitFor();
-          if (tab === "#wishes") {
-            const year = await header.locator("#yearButton").boundingBox();
-            const tabs = await header.locator("nav").boundingBox();
-            assert(year.y + year.height <= tabs.y || year.x >= tabs.x + tabs.width);
-            const wish = page.locator(".editor.first textarea");
-            await wish.waitFor();
-            assert((await wish.boundingBox()).height >= 20);
-          }
-          assert.deepEqual(
-            await positions(),
-            baseline,
-            tab + " moved at " + width,
-          );
+        const bottom = page.locator("#dayNavigation");
+        const before = await bottom.boundingBox();
+        for (const key of ["calendar", "tasks", "stream"]) {
+          await bottom.locator('[data-section="' + key + '"]').click();
+          await bottom.locator('[data-section="' + key + '"][aria-pressed=true]').waitFor();
+          assert.deepEqual(await bottom.boundingBox(), before);
         }
       }
       await page.setViewportSize({ width: 320, height: 780 });
       await page.goto(url + "?month=" + fixtureDay.getMonth());
-      await page.click("header nav #planner");
+      await page.click("#dayNavigation [data-section=stream]");
       await card.getByText("Встреча в парке").waitFor();
       await page.evaluate(() => {
         const sample = JSON.parse(sessionStorage.plannerPreview);
@@ -453,11 +423,12 @@ try {
       await page.evaluate(() => sessionStorage.clear());
       await page.goto(url + "?view=planner");
       const entry = bar.locator(".message");
-      await datePicker.click();
+      await card.locator(".dayName").click();
       await shell.locator(".weekBar").getByLabel("Предыдущий месяц").click();
       assert(await strip.locator('button[data-date="2026-11-22"]').isVisible());
-      await datePicker.press("Escape");
+      await page.keyboard.press("Escape");
       assert(await strip.isHidden());
+      await bar.locator(".homePlus").click();
       await entry.fill("купить ёлку завтра");
       const tomorrow = await page.evaluate(() => {
         const d = new Date();
@@ -472,6 +443,7 @@ try {
         ),
       );
       await entry.press("Enter");
+      await shell.locator(".toast button").click();
       await card.getByText("купить ёлку", { exact: true }).waitFor();
       assert.equal(
         await card.locator(".stamp time").getAttribute("datetime"),
@@ -479,12 +451,10 @@ try {
       );
       assert.equal(await shell.locator(".dayEntry,.moreDays").count(), 0);
       await shell.locator(".quickMenu").click();
-      await tabs.getByText("Лента", { exact: true }).click();
-      assert.equal(await card.count(), 0);
-      await shell
-        .locator(".dayEntry")
-        .getByText("купить ёлку", { exact: true })
-        .waitFor();
+      await tabs.getByText("Сегодня", { exact: true }).click();
+      assert.equal(await card.count(), 1);
+      assert.equal(await card.getByText("купить ёлку").count(), 0);
+      await bar.locator(".homePlus").click();
       await entry.fill("задача сегодня");
       await entry.press("Enter");
       await card.getByText("задача", { exact: true }).waitFor();
@@ -514,26 +484,26 @@ try {
       await inline.click();
       await inline.press("ControlOrMeta+a");
       await page.keyboard.insertText("новое название утром");
+      await page.locator("#dayNavigation [data-section=tasks]").click();
       await tree.click();
       assert(await tree.evaluate((el) => el.matches(":focus")));
       await tree.press("Escape");
-      await card
+      await shell
         .locator(".property.clock")
         .filter({ hasText: "Утром" })
         .waitFor();
-      await inline.click();
-      await inline.press("ControlOrMeta+a");
+      const edited = shell.locator(".editableTitle").filter({hasText:"новое название"});
+      await edited.click();
+      await edited.press("ControlOrMeta+a");
       await page.keyboard.insertText("новое название вечером");
       const treeCheck = shell.getByRole("checkbox", { name: "купить ёлку" });
       await treeCheck.click();
-      await shell.locator(".dayEntry .doneFold summary").click();
+      await shell.locator(".tasksMode .doneFold summary").click();
       assert(await treeCheck.isChecked());
       await treeCheck.click();
-      const dates = await shell
-        .locator(".stamp time")
-        .evaluateAll((nodes) => nodes.map((n) => n.dateTime));
-      assert.equal(dates.length, 2);
-      assert.deepEqual(dates, dates.slice().sort());
+      assert.equal(await shell.locator(".taskGroup").count(),2);
+      await page.locator("#dayNavigation [data-section=stream]").click();
+      await bar.locator(".homePlus").click();
       await entry.fill(
         "позвонить в 14:30 Максиму в следующий понедельник -20azn",
       );
@@ -688,10 +658,10 @@ try {
         );
       });
       await page.goto(url + "?view=planner");
-      await shell.getByText("Старая запись 24", { exact: true }).waitFor();
-      await shell.locator(".dayEntry").last().scrollIntoViewIfNeeded();
-      await shell.getByText("Старая запись 1", { exact: true }).waitFor();
-      assert.equal(await shell.locator(".moreDays").count(), 0);
+      await menu.click();
+      await tabs.getByText("Дневник").click();
+      await shell.getByText("Старая запись 24", {exact:true}).first().waitFor();
+      await shell.getByText("Старая запись 1", {exact:true}).first().waitFor();
       // Totals include the entire month, and only days with multiple payments get a subtotal.
       await page.evaluate(() => {
         sessionStorage.clear();
@@ -708,7 +678,8 @@ try {
         .map(text => text.replace(/[^0-9-]/g, ""));
       await card.locator(".dayPayments .balanceGrid").waitFor();
       assert.deepEqual(await sums(card.locator(".dayPayments .balanceGrid")), ["0","200","-200"]);
-      await periods.getByText("Месяц", {exact:true}).click();
+      await menu.click();
+      await tabs.getByText("Обзор").click();
       assert.deepEqual(await sums(shell.locator(".review > .balanceGrid")), ["500","200","300"]);
       assert.equal(await shell.locator(".review .dayPayments .balanceGrid").count(), 1);
       // An undated project task stays in the project, a dated task shares its calendar slot.
@@ -768,6 +739,7 @@ try {
       assert.equal(await pending.count(), 0);
       await undo.click();
       await pending.waitFor();
+      await card.locator("button.nextWeek").click();
       const dueLink = shell.locator(".taskDue");
       await dueLink.click();
       await shell
@@ -778,6 +750,7 @@ try {
       assert.equal(await dueLink.count(), 0);
       await undo.click();
       await dueLink.waitFor();
+      await card.locator("button.previousWeek").click();
       await menu.click();
       await tabs.getByText("Проекты", { exact: true }).click();
       assert.equal(await shell.locator(".projectSearch,.directionHead").count(), 0);
@@ -844,12 +817,11 @@ try {
       await page.keyboard.insertText("позвонить Анне завтра утром");
       await page.keyboard.press("Enter");
       await menu.click();
-      await tabs.getByText("Лента", { exact: true }).click();
+      await tabs.getByText("Сегодня", { exact: true }).click();
       await card.getByText("записать Анну", { exact: true }).waitFor();
-      await shell
-        .locator(".dayEntry")
-        .getByText("позвонить Анне", { exact: true })
-        .waitFor();
+      await card.locator("button.nextWeek").click();
+      await card.getByText("позвонить Анне", { exact: true }).waitFor();
+      await card.locator("button.previousWeek").click();
       await card.locator(".writeProjectNote").click();
       const noteInput = card.locator(".quickProjectNote .noteEditor");
       await noteInput.focus();
@@ -949,10 +921,10 @@ try {
         .locator(".projectTitle")
         .getByRole("button", { name: "Назад" })
         .click();
-      const nextDay = shell
-        .locator(".dayEntry")
-        .filter({ hasText: "разобрать билеты" });
-      await nextDay.locator(".groupTitle .writeProjectNote").click();
+      await card.locator("button.nextWeek").click();
+      const nextDay = card;
+      await nextDay.getByText("разобрать билеты").waitFor();
+      await nextDay.locator(".writeProjectNote").first().click();
       await nextDay.locator(".quickProjectNote .noteEditor").focus();
       await page.keyboard.insertText("На завтра");
       await nextDay
@@ -972,13 +944,16 @@ try {
         tomorrow,
       );
       await page.reload();
+      await card.locator("button.nextWeek").click();
       await nextDay
         .locator(".dailyProjectNotes")
         .getByText("На завтра")
         .waitFor();
+      await card.locator("button.previousWeek").click();
       assert.equal(await preview.count(), 2);
-      await shell
-        .locator(".history .dailyProjectNotes")
+      await page.evaluate(()=>window.planimo.openPlanner("2020-03-02"));
+      await card
+        .locator(".dailyProjectNotes")
         .getByText("Первое занятие")
         .waitFor();
       const savedSchool = await page.evaluate(() =>

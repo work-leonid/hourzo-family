@@ -115,8 +115,8 @@ export async function notificationSettings(body, client, t, legacyKey) {
     details,
     "",
     t(
-      "Unassigned events are always included. Personal tasks come from your planner.",
-      "Общие события включены всегда. Личные задачи берутся из ежедневника.",
+      "Unassigned events are always included. Personal tasks come from your task list.",
+      "Общие события включены всегда. Личные дела берутся из раздела «Задачи».",
     ),
     "small",
   );

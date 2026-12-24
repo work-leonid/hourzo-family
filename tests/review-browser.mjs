@@ -141,7 +141,7 @@ try {
           () => !JSON.parse(sessionStorage.plannerPreview).links.length,
         );
         await page.reload();
-        await root.locator(".quickTask").waitFor();
+        await root.locator(".homePlus").waitFor();
         assert.equal(await fold.count(), 0);
         assert.equal(
           (await read()).items.some((i) => i.id === "c"),

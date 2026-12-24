@@ -32,6 +32,7 @@ const root = document.querySelector<HTMLElement>("#app")!;
 let lang =
   localStorage.lang || (navigator.language.startsWith("ru") ? "ru" : "en");
 const t = (en: string, ru: string) => (lang === "ru" ? ru : en);
+const startOnDay = !location.search && !location.hash;
 const query = new URLSearchParams(location.search);
 const code = location.hash.slice(1);
 if (/^[\da-f-]{72}$/.test(code)) {
@@ -747,8 +748,8 @@ function settings(me: Me, f: Family, details: Details) {
     const box = node("details", preferences);
     node("summary", box, t("Offline access", "Доступ без интернета"));
     node("small", box, t(
-      "Anyone using this browser can open the calendar and planner for 7 days after your last online visit. Use only on your own device.",
-      "Любой, кто пользуется этим браузером, сможет открыть календарь и ежедневник в течение 7 дней после последнего входа онлайн. Включайте только на личном устройстве.",
+      "Anyone using this browser can open the calendar, tasks and notes for 7 days after your last online visit. Use only on your own device.",
+      "Любой, кто пользуется этим браузером, сможет открыть календарь, задачи и заметки в течение 7 дней после последнего входа онлайн. Включайте только на личном устройстве.",
     ));
     const label = () => offlineEnabled(active.device) ? t("Disable offline access","Отключить доступ") : t("Enable offline access","Включить доступ");
     const toggle = button(box, label(), async () => {
@@ -1085,7 +1086,7 @@ async function init() {
       }
       const resolve = resolveConflict;
       if (resolve && navigator.onLine) button(sync,t("Use server version","Открыть серверную версию"),async()=>{
-        if (!confirm(t("Discard this device’s unsynced planner changes and reload?","Удалить несинхронизированные правки ежедневника на этом устройстве и перезагрузить страницу?"))) return;
+        if (!confirm(t("Discard this device’s unsynced changes to tasks and notes and reload?","Удалить несинхронизированные правки задач и заметок на этом устройстве и перезагрузить страницу?"))) return;
         try {
           await resolve();
           location.reload();
@@ -1097,8 +1098,8 @@ async function init() {
     addEventListener("hourzo-planner-sync", event => {
       const {state,useServer} = (event as CustomEvent).detail;
       resolveConflict = useServer;
-      message = state==="conflict" ? t("Planner conflict. Local edits kept. Copy them before switching to the server version.","Конфликт в ежедневнике. Сохранена местная версия. Скопируйте правки перед переходом к серверной версии.") :
-        state==="pending" ? t("Planner saved on this device. Waiting to sync.","Ежедневник сохранён на устройстве. Ждём синхронизации.") :
+      message = state==="conflict" ? t("Tasks and notes conflict. Local edits kept. Copy them before switching to the server version.","Конфликт при сохранении задач и заметок. Сохранена местная версия. Скопируйте правки перед переходом к серверной версии.") :
+        state==="pending" ? t("Changes saved on this device. Waiting to sync.","Изменения сохранены на устройстве. Ждём синхронизации.") :
         state==="backup" ? t("Offline copy unavailable","Не удалось обновить копию на устройстве") : "";
       showSync();
     });
@@ -1111,7 +1112,7 @@ async function init() {
     });
     const initialPlanner = await session.resume?.().catch(()=>null);
     const { workspaceNav } = await import("./workspace-nav.js");
-    await workspaceNav({ store: session.wishes, initialPlanner, uid: me.id, members: details.members, viewer, lang });
+    await workspaceNav({ startOnDay, store: session.wishes, initialPlanner, uid: me.id, members: details.members, viewer, lang });
   }
   more.disabled = false;
 }

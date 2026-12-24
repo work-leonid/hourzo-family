@@ -8,6 +8,7 @@ import { makeDevice, seal, unseal } from "../packages/private/device.js";
 import { wishStore } from "../packages/private/wishes.js";
 import { readYear, modify } from "../packages/private/document.js";
 import { iso, day, weekDay } from "../shared/dates.js";
+const startOnDay = !location.search && !location.hash;
 const now = new Date(),
   year = now.getFullYear(),
   today = day(
@@ -382,6 +383,7 @@ function renderSettings() {
 
 await import("/ru.js");
 await workspaceNav({
+  startOnDay,
   store,
   uid: "demo",
   members: [{ userId: "demo", name: "Максим" }],

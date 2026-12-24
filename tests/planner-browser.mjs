@@ -130,8 +130,7 @@ for (const engine of [chromium, webkit]) {
       .filter({ hasText: "Мысль на завтра" })
       .waitFor();
     assert.equal(await card.locator(".journal").inputValue(), "");
-    const eventBox = card.locator(".appointment input");
-    await eventBox.check();
+    assert.equal(await card.locator(".appointment input").count(), 0);
     await start(card, "Задача");
     assert(await card.locator(".dayAgenda .message").isVisible());
     await message.fill("Читать");
@@ -326,8 +325,7 @@ for (const engine of [chromium, webkit]) {
       await page.locator("dialog").evaluate((el) => el.scrollTop),
       offset,
     );
-    assert(await eventBox.isChecked());
-    await eventBox.uncheck();
+    assert.equal(await card.locator(".appointment input").count(), 0);
     await p.locator("s").waitFor();
     await page.locator("section nav").first().getByText("Проекты").click();
     await openTest();

@@ -4,6 +4,7 @@ import { workspaceChoices } from "./workspace-choices.js";
 export async function workspaceNav({
   store,
   initialPlanner,
+  startOnDay,
   uid,
   members,
   viewer,
@@ -122,13 +123,41 @@ export async function workspaceNav({
     button.onclick = shortcut.onclick = () => switchTo(id);
     return button;
   }
-  const planner = !viewer && tab("planner", t("Planner", "Ежедневник"));
+  const planner = !viewer && tab("planner", t("Today", "Сегодня"));
   const soon = document.querySelector("#soon");
   soon.setAttribute("aria-label", soon.textContent);
   soon.textContent = t("Events", "События");
   const wishes = tab("wishes", t("Wishes", "Желания"));
   const wide = matchMedia("(min-width: 1100px)");
   const besideCalendar = matchMedia("(min-width: 701px)");
+  const mobile = matchMedia("(max-width: 700px)");
+  const bottom = document.createElement("nav");
+  bottom.id = "dayNavigation";
+  function sectionChanged(section) {
+    for (const item of bottom.children)
+      item.setAttribute("aria-pressed", String(item.dataset.section === section));
+  }
+  if (planner) {
+    for (const [section, name, path] of [
+      ["calendar", t("Calendar","Календарь"), "M4 5h16v16H4zM4 10h16M8 3v4m8-4v4M8 14h.5M12 14h.5M16 14h.5M8 17.5h.5M12 17.5h.5"],
+      ["stream", t("Today","Сегодня"), "M4 5h16v16H4zM4 10h16M8 3v4m8-4v4M8 14h3v3H8z"],
+      ["tasks", t("Tasks","Задачи"), "M3 6l2 2 4-5M12 6h9M3 16l2 2 4-5M12 16h9"],
+    ]) {
+      const item = document.createElement("button");
+      item.dataset.section = section;
+      item.innerHTML = `<svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="${path}"/></svg>`;
+      item.append(name);
+      item.onclick = async () => {
+        if (switching) return;
+        if (section === "calendar") return switchTo(null);
+        if (active !== "planner") await switchTo("planner");
+        if (active === "planner") leave.openSection(section);
+      };
+      bottom.append(item);
+    }
+    document.body.append(bottom);
+    sectionChanged("calendar");
+  }
   let fromCalendar = false;
   let requestedSelection;
   function showSelection({ date, planId }, initialDate) {
@@ -200,6 +229,7 @@ export async function workspaceNav({
       const button = view === "planner" ? planner : wishes;
       const onExit = () => {
         leave = active = undefined;
+        sectionChanged("calendar");
         fromCalendar = false;
         layout();
         button.removeAttribute("aria-current");
@@ -211,7 +241,7 @@ export async function workspaceNav({
         await globalThis.planimo.calendarTasksSaved?.();
         // A second click may arrive while the planner is loading.
         const date = (requestedSelection || selection)?.date;
-        leave = await openPlanner(store, lang, { onExit, date, updateTasks });
+        leave = await openPlanner(store, lang, { onExit, date, updateTasks, sectionChanged });
         selection = requestedSelection || selection;
         fromCalendar = !!selection;
         if (selection) showSelection(selection, date);
@@ -238,8 +268,8 @@ export async function workspaceNav({
       alert(
         view === "planner"
           ? t(
-              "Could not open planner. Check device access.",
-              "Не удалось открыть ежедневник. Проверьте доступ устройства.",
+              "Could not open tasks. Check device access.",
+              "Не удалось открыть задачи. Проверьте доступ устройства.",
             )
           : t(
               "Could not load wishes. Try again.",
@@ -314,5 +344,8 @@ export async function workspaceNav({
       return;
     }
   }
-  await restore();
+  // Keep dated calendar links, notifications and other explicit routes intact.
+  if (planner && (wide.matches || mobile.matches) && startOnDay)
+    await switchTo("planner", { pop: true });
+  else await restore();
 }

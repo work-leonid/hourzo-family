@@ -4,6 +4,15 @@ export function topic(p) {
   if (p.trip) return 3;
   return legacyTopic(p);
 }
+export function birthdayLabel(plan, year, lang) {
+  const age = plan.birthYear ? year - plan.birthYear : null;
+  const en = lang === "en";
+  const label = en ? "Birthday" : "День рождения";
+  if (age == null || age < 0) return label;
+  const unit = en ? (age === 1 ? "year" : "years")
+    : ({ one: "год", few: "года" }[new Intl.PluralRules(lang).select(age)] || "лет");
+  return label + " · " + age + " " + unit;
+}
 export const schoolPeriod = (p) =>
   topic(p) === 1 && !p.weekdays?.length && p.b - p.a + 1 > 21;
 export const inVariant = (p, variant) =>
