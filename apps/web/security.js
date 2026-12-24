@@ -153,10 +153,10 @@ export function securityUI({
       );
     }
   }
-  async function unlock(f, me, details, qr) {
-    const session = await trusted(f, me);
+  async function unlock(f, me, details, qr, warm) {
+    const session = warm?.session ?? await trusted(f, me);
     try {
-      const doc = await session.load();
+      const doc = await (warm?.document ?? session.load());
       f.name = doc.name;
       details.people = doc.people;
       return session;

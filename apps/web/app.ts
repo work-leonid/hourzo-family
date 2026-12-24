@@ -2,7 +2,7 @@ import { familyAvatars } from "../../shared/avatars.js";
 import { installClearance } from "./clearance.js";
 import {securityUI} from "./security.js";
 import { offlineIdentity, offlineEnabled, rememberOffline, forgetOffline, prepareShell } from "./offline.js";
-import { restoreOffline } from "./trusted.js";
+import { restoreOffline, warmSession } from "./trusted.js";
 import { pushClient, signOutAlerts } from "./push-client.js";
 import { node, select, calendarPreferences, mountSettings, settingsChoices } from "./calendar-settings.ts";
 type Role = "owner" | "admin" | "member" | "viewer";
@@ -1011,12 +1011,16 @@ async function init() {
     style.as = "style";
     style.href = "/calendar.css";
   }
-  const details: Details = offline?.details ?? await request<Details>(api);
-  if(!details.active&&f.role==="owner"&&f.name===setupName)return create(me,f);
+  const warming = startOnDay && !offline && !qr
+    ? warmSession(f,me).catch(() => undefined) : undefined;
+  const detailsRequest = offline?.details ?? request<Details>(api);
   const fragment = !offline && query.has("settings") ? null :
     fetch("/" + lang + ".html").then(r => r.text()).catch(() => null);
+  const details: Details = await detailsRequest;
+  if(!details.active&&f.role==="owner"&&f.name===setupName)return create(me,f);
+  const warm = details.active ? await warming : undefined;
   if(details.active){
-    session=offline?.session ?? await security.unlock(f,me,details,qr);
+    session=offline?.session ?? await security.unlock(f,me,details,qr,warm);
     if (!offline && session && offlineEnabled(session.device)) {
       await rememberOffline(session,me,f,details).catch(()=>{});
       prepareShell().catch(()=>{});
@@ -1110,7 +1114,13 @@ async function init() {
       otherYears = years;
       showSync();
     });
-    const initialPlanner = await session.resume?.().catch(()=>null);
+    const ready = warm?.session === session ? warm?.planner : null;
+    const initialPlanner = session.resume
+      ? await session.resume(ready).catch((error: {status?:number}) => {
+          if (error.status === 401 || error.status === 403) throw error;
+          return null;
+        })
+      : await ready;
     const { workspaceNav } = await import("./workspace-nav.js");
     await workspaceNav({ startOnDay, store: session.wishes, initialPlanner, uid: me.id, members: details.members, viewer, lang });
   }

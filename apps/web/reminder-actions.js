@@ -1,7 +1,7 @@
 import { pendingForDay } from "./planner-period.js";
 import { day, iso } from "../../shared/dates.js";
 import { reminderPlan, reminderText } from "./reminder-plan.js";
-import { setTaskDone, todayOnDevice } from "./completion.js";
+import { setTaskDone, todayOnDevice, waitingFor } from "./completion.js";
 
 const minute = 60000;
 const ttl = 24 * 60 * minute;
@@ -17,6 +17,7 @@ function project(state, prefs, now, days = 30) {
     days,
     localRefs: true,
     doc: state.doc,
+    uid: state.uid,
     items: state.mine.planner?.items,
   });
 }
@@ -58,7 +59,10 @@ export function editReminder(planner, ref, action) {
     item.time !== ref.time
   )
     throw stale();
-  if (action === "done") return setTaskDone(next, item, true);
+  if (action === "done") {
+    if (waitingFor(next,item)) throw stale();
+    return setTaskDone(next, item, true);
+  }
   if (action !== "tomorrow") throw stale();
   const tomorrow = iso(2000, day(2000, todayOnDevice()) + 1);
   if (item.slot === tomorrow) throw stale();

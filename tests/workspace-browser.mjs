@@ -41,7 +41,7 @@ try {
       await page.click("#more");
       await page.click("#overview");
       assert.equal(await page.locator("[data-planner-root] .task").count(), 0);
-      await empty.locator(".currentDay .addDaily").first().waitFor();
+      await empty.locator(".homePlus").first().waitFor();
       await empty.locator(".quickMenu").click();
       await empty.locator(".pageTabs").getByText("Проекты", { exact: true }).click();
       const firstProject = empty.locator(".emptyView .collectionEntry");
@@ -86,7 +86,8 @@ try {
       await edit.getByLabel("Время").fill("1345");
       await edit.getByRole("button", { name: "Сохранить" }).click();
       await opened.locator(".eventText").filter({ hasText: "13:45" }).waitFor();
-      await month.locator("#dayNavigation [data-section=calendar]").click();
+      await opened.locator(".dayName").click();
+      await month.locator(".mobileCalendar").click();
       await day.locator(".dayEvent").filter({ hasText: "13:45" }).waitFor();
       assert.equal(await day.locator("time").getAttribute("datetime"), "2027-01-08");
       await month.locator("header nav button").nth(1).click();
@@ -110,7 +111,7 @@ try {
       await card.waitFor();
       assert.equal(await shell.locator("dialog:modal").count(), 0);
       const bar = shell.locator(".quickBar");
-      const quick = bar.locator(".message");
+      const quick = shell.locator(".quickBar .message,.inlineCapture .message");
       const menu = bar.locator(".quickMenu");
       const datePicker = bar.locator(".quickDate");
       await bar.locator(".homePlus").click();
@@ -123,14 +124,14 @@ try {
 
       await quick.focus();
       await page.keyboard.insertText("вечером сделать максиму уроки");
-      assert(await bar.locator(".taskOptions").isHidden());
+      assert(await shell.locator(".inlineCapture .taskOptions").isHidden());
       assert(
         (await quick.boundingBox()).width >
           (await bar.boundingBox()).width - 170,
       );
-      await bar.locator("button.adjust").click();
-      assert(await bar.locator(".taskOptions").isVisible());
-      await bar.locator("button.adjust").click();
+      await shell.locator(".inlineCapture button.adjust").click();
+      assert(await shell.locator(".inlineCapture .taskOptions").isVisible());
+      await shell.locator(".inlineCapture button.adjust").click();
       await quick.press("Enter");
       await card.getByText("сделать максиму уроки", { exact: true }).waitFor();
       assert.equal(await quick.inputValue(), "");
@@ -177,7 +178,7 @@ try {
       await shell.getByText("Сменить проект", {exact:true}).click();
       await shell.getByText("Убрать из проекта", {exact:true}).click();
       await taskRow.hover();
-      const addNote = card.locator(".dailyNote");
+      const addNote = bar.locator(".dailyNote");
       assert.equal(await addNote.evaluate(el => getComputedStyle(el).opacity), "1");
       await addNote.click();
       await card.getByRole("button",{name:"Развернуть запись"}).click();
@@ -278,7 +279,7 @@ try {
       const date = await chosen.getAttribute("data-date");
       await bar.locator(".homePlus").click();
       await quick.fill("Задача на выбранный день");
-      await datePicker.click();
+      await card.locator(".dayName").click();
       await chosen.click();
       assert(await strip.isHidden());
       assert.equal(await quick.inputValue(), "Задача на выбранный день");
@@ -352,7 +353,8 @@ try {
       const blankDate = await blank.getAttribute("data-date");
       await blank.click();
       await card.locator('time[datetime="' + blankDate + '"]').waitFor();
-      await card.locator(".freeDate").waitFor();
+      assert.equal(await card.locator(".freeDate").count(), 0);
+      await bar.locator(".homePlus").waitFor();
       assert(await page.locator("#agenda").isHidden());
       assert((await blank.boundingBox()).x < (await shell.boundingBox()).x);
       const adjacent = page.locator('#board .day[data-day="29"]');
@@ -384,11 +386,14 @@ try {
       for (const width of [390, 560, 692]) {
         await page.setViewportSize({ width, height: 780 });
         const bottom = page.locator("#dayNavigation");
+        await card.locator(".dayName").click();
+        await bar.locator(".mobileCalendar").click();
         const before = await bottom.boundingBox();
-        for (const key of ["calendar", "tasks", "stream"]) {
+        for (const key of ["calendar", "projects", "stream"]) {
           await bottom.locator('[data-section="' + key + '"]').click();
-          await bottom.locator('[data-section="' + key + '"][aria-pressed=true]').waitFor();
-          assert.deepEqual(await bottom.boundingBox(), before);
+          await bottom.locator('[data-section="' + key + '"][aria-pressed=true]').waitFor({state:"attached"});
+          if (key === "stream") assert(await bottom.isHidden());
+          else assert.deepEqual(await bottom.boundingBox(), before);
         }
       }
       await page.setViewportSize({ width: 320, height: 780 });
@@ -422,7 +427,7 @@ try {
       // Start with an empty feed, independent of the migration fixture.
       await page.evaluate(() => sessionStorage.clear());
       await page.goto(url + "?view=planner");
-      const entry = bar.locator(".message");
+      const entry = shell.locator(".inlineCapture .message");
       await card.locator(".dayName").click();
       await shell.locator(".weekBar").getByLabel("Предыдущий месяц").click();
       assert(await strip.locator('button[data-date="2026-11-22"]').isVisible());
@@ -484,7 +489,8 @@ try {
       await inline.click();
       await inline.press("ControlOrMeta+a");
       await page.keyboard.insertText("новое название утром");
-      await page.locator("#dayNavigation [data-section=tasks]").click();
+      await menu.click();
+      await tabs.getByText("Задачи",{exact:true}).click();
       await tree.click();
       assert(await tree.evaluate((el) => el.matches(":focus")));
       await tree.press("Escape");
@@ -507,7 +513,7 @@ try {
       await entry.fill(
         "позвонить в 14:30 Максиму в следующий понедельник -20azn",
       );
-      assert((await bar.locator(".phraseHints mark").count()) >= 4);
+      assert((await shell.locator(".inlineCapture .phraseHints mark").count()) >= 4);
       const monday = await page.evaluate(() => {
         const d = new Date();
         d.setDate(d.getDate() + 8 - (d.getDay() || 7));
@@ -586,7 +592,7 @@ try {
       assert.equal(await card.locator(".property.people b").textContent(), "А");
       await rename("позвонить Максиму");
       await inline.press("Enter");
-      const undo = shell.locator(".toast").getByText("Отменить");
+      const undo = shell.locator(".toast").getByLabel("Отменить");
       await clock.hover();
       await card.getByRole("button", { name: "Убрать время" }).click();
       assert.equal(await clock.count(), 0);
@@ -634,7 +640,7 @@ try {
         .locator('#board .plannerTasks[data-date="' + targetDate + '"]')
         .waitFor();
       assert.equal(await marker.count(), 0);
-      await shell.locator(".toast").getByText("Отменить").click();
+      await shell.locator(".toast").getByLabel("Отменить").click();
       await marker.click();
       await card.getByRole("checkbox", { name: "позвонить Максиму" }).click();
       await card.locator(".doneFold summary").waitFor();
@@ -765,6 +771,7 @@ try {
         await shell.locator(".projectOverview form input").count(),
         0,
       );
+      await shell.locator(".addDaily").click();
       const projectInput = quick;
       await projectInput.fill(
         "завтра утром записать Максима на вождение -120azn",
@@ -860,11 +867,12 @@ try {
       await inlineNote.locator("h2").click();
       assert.deepEqual(await inlineNote.locator("h2").boundingBox(), before);
       assert.equal(await shell.locator(".noteBody li").count(), 2);
-      await bar.getByRole("button", { name: "Задача", exact: true }).click();
+      await shell.locator(".addDaily").click();
+      await shell.locator(".inlineCapture").getByRole("button", { name: "Задача", exact: true }).click();
       await quick.fill("Второй конспект");
-      await bar.getByRole("button", { name: "Заметка", exact: true }).click();
+      await shell.locator(".inlineCapture").getByRole("button", { name: "Заметка", exact: true }).click();
       assert.equal(await quick.inputValue(), "Второй конспект");
-      const rich = bar.locator(".noteEditor");
+      const rich = shell.locator(".inlineCapture .noteEditor");
       await rich.press("End");
       await rich.press("Enter");
       await page.keyboard.insertText("завтра утром -30azn");
@@ -883,6 +891,7 @@ try {
         .click();
       assert.equal(await preview.count(), 2);
       await preview.first().click();
+      await shell.locator(".addDaily").click();
       await quick.fill("Прочитать правила");
       await quick.press("Enter");
       const undated = shell
@@ -915,6 +924,7 @@ try {
       await undated.waitFor({ state: "hidden" });
       await shell.getByRole("button", { name: /Показать выполненные/ }).click();
       await undated.getByRole("checkbox").uncheck();
+      await shell.locator(".addDaily").click();
       await quick.fill("завтра разобрать билеты");
       await quick.press("Enter");
       await shell

@@ -212,7 +212,8 @@ try {
   await a.getByText("Connect",{exact:true}).click();
   await a.locator(".settings").waitFor({state:"hidden"});
 
-  await b.locator("#dayNavigation [data-section=calendar]").click({timeout:15000});
+  await b.locator("[data-planner-root] .dayName").click({timeout:15000});
+  await b.locator("[data-planner-root] .mobileCalendar").click({timeout:15000});
   await b.waitForSelector("#mobileMonth button", {timeout:15000});
   assert.equal(a.url(), origin + "/?year=2027");
   await b.goto(origin + "/?year=2027&month=6");
@@ -302,7 +303,8 @@ try {
   assert.equal(await phone.locator(".pair-code").textContent(),await a.locator(".qr-check .pair-code").textContent());
   assert.equal(await phone.locator("#mobileDays button").count(),0);
   await a.getByText("Codes match · Connect",{exact:true}).click();
-  await phone.locator("#dayNavigation [data-section=calendar]").click({timeout:15000});
+  await phone.locator("[data-planner-root] .dayName").click({timeout:15000});
+  await phone.locator("[data-planner-root] .mobileCalendar").click({timeout:15000});
   await phone.waitForSelector("#mobileMonth button",{timeout:15000});
   await phone.goto(origin+"/?settings");
   await phone.getByText("Offline access",{exact:true}).click();
@@ -322,7 +324,8 @@ try {
   await phone.locator("#scopeMonthButton").click();
   await phone.locator('#periodPicker [data-month="7"]').click();
   await phone.goto(origin+"/");
-  await phone.locator("#dayNavigation [data-section=calendar]").click({timeout:15000});
+  await phone.locator("[data-planner-root] .dayName").click({timeout:15000});
+  await phone.locator("[data-planner-root] .mobileCalendar").click({timeout:15000});
   await phone.waitForSelector("#mobileMonth button");
   assert.equal(await phone.locator("#scope select").inputValue(),"7");
   await phone.locator("#mobileMonth button").first().click();

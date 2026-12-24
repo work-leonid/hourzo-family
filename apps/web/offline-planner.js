@@ -26,6 +26,7 @@ export function offlinePlanner(store, session, cache, viewer, enabled, notify) {
   }
   async function snapshot(planner) {
     if (!enabled()) return;
+    store.photos?.warm(planner);
     const old = await cache.draft("planner-copy");
     if (old && equal(old.planner, planner)) return;
     await cache.draft("planner-copy", { revision: 1, planner });
@@ -40,11 +41,12 @@ export function offlinePlanner(store, session, cache, viewer, enabled, notify) {
     report("");
     window.dispatchEvent(new Event("hourzo-planner-saved"));
   }
-  async function readPlanner() {
+  async function readPlanner(initial = null) {
     const draft = await cache.draft("planner");
     let fresh;
     try {
-      fresh = await load();
+      // A pending replay must compare against a fresh read inside the lock.
+      fresh = (!draft && initial && await initial) || await load();
     } catch (e) {
       if (!(e instanceof TypeError) || !enabled()) throw e;
       const copy = draft || (await cache.draft("planner-copy"));
@@ -70,7 +72,7 @@ export function offlinePlanner(store, session, cache, viewer, enabled, notify) {
     report("");
     return fresh;
   }
-  store.loadPlanner = () => run(readPlanner);
+  store.loadPlanner = () => run(() => readPlanner());
   store.cachedPlanner = () => (pending ? null : cachedPlanner());
   store.savePlanner = (before, next) =>
     run(async () => {
@@ -100,10 +102,11 @@ export function offlinePlanner(store, session, cache, viewer, enabled, notify) {
   };
   window.addEventListener("online", retry);
   setInterval(retry, 30000);
-  return () =>
+  return (initial = null) =>
     run(async () => {
       if (viewer) return;
       if (await cache.draft("planner")) report("pending");
-      if (pending || enabled()) return readPlanner();
+      if (pending || enabled()) return readPlanner(initial);
+      return initial;
     });
 }

@@ -1,3 +1,4 @@
+import { waitingFor } from "./completion.js";
 import { workspace } from "../../shared/workspace.js";
 import { familyMentions } from "./planner-title.js";
 
@@ -199,6 +200,9 @@ export function calendarDay({ store, lang, viewer, updateTasks, t }) {
               (item) => item.id === task.id && item.type === "task",
             );
             if (!current) throw Error("Missing task");
+            if ((check.checked && waitingFor(model,current)) ||
+                doc.assignments?.some(a => a.from === globalThis.planimo.uid && a.id === current.id))
+              throw Error("Task is waiting");
             return setTaskDone(model, current, check.checked);
           });
         } catch {

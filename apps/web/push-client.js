@@ -58,7 +58,7 @@ export function pushClient(session, lang) {
   async function update(subscription, prefs, previous, required) {
     const state = await session.wishes.load();
     if (state.locked) throw Error("Locked");
-    const plan = scheduleAlerts(device, prefs, state, previous, lang);
+    const plan = scheduleAlerts(device, prefs, {...state, uid: session.device.info.uid}, previous, lang);
     const { ticks } = plan;
     if (
       required &&
@@ -88,8 +88,10 @@ export function pushClient(session, lang) {
     }
   }
   // Task actions must see unsynced changes, just like the planner and digest.
-  const plannerState = () =>
-    (session.wishes.loadPlanner || session.wishes.load)();
+  const plannerState = async () => ({
+    ...await (session.wishes.loadPlanner || session.wishes.load)(),
+    uid: session.device.info.uid,
+  });
   async function brief() {
     const plan = await read().catch(() => null);
     const state = await plannerState();

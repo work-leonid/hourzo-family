@@ -1,3 +1,4 @@
+import { taskPhotos } from "../packages/private/task-photos.js";
 import {
   node,
   calendarPreferences,
@@ -306,8 +307,15 @@ async function savePersonal(value) {
   sessionStorage.setItem("demoWishes", JSON.stringify(other));
   packet = value;
 }
+const members = [{userId:"demo",name:"Максим"}];
+if (sessionStorage.fixtureRecipient) {
+  const recipient = await makeDevice("example", "second", "phone");
+  doc.devices = [...doc.devices,recipient.info];
+  members.push({userId:"second",name:"Анна",role:"editor"});
+}
 const store = wishStore({
   device,
+  current: () => doc,
   load: async () => doc,
   call: async ({ op, personal }) =>
     op === "readWishes" ? packet : savePersonal(personal),
@@ -316,6 +324,14 @@ const store = wishStore({
     saveDoc(next);
   },
 });
+store.photos = taskPhotos(async ({id, op, data}) => {
+  if (op === "putTaskPhoto") sessionStorage.setItem("server-photo:" + id,data);
+  else return sessionStorage.getItem("server-photo:" + id);
+}, async (id,data) => {
+  if (data === undefined) return sessionStorage.getItem("photo:" + id);
+  if (data === null) sessionStorage.removeItem("photo:" + id);
+  else sessionStorage.setItem("photo:" + id, data);
+}, () => true);
 store.preview = true;
 store.savePreview = (model) =>
   sessionStorage.setItem("plannerPreview", JSON.stringify(model));
@@ -386,7 +402,7 @@ await workspaceNav({
   startOnDay,
   store,
   uid: "demo",
-  members: [{ userId: "demo", name: "Максим" }],
+  members,
   viewer: false,
   lang: "ru",
 });

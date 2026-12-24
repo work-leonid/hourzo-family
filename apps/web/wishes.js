@@ -48,18 +48,18 @@ function actionIcon(target, key, label, caption) {
 // Reuse only this signed-in session's verified snapshot. Never persist it.
 const snapshots = new WeakMap();
 const syncing = new WeakMap();
-function sync(store) {
+function sync(store, initial) {
   const current = syncing.get(store);
   if (current) return current;
-  const promise = store.syncDevices().then(value => {
+  const promise = store.syncDevices(initial).then(value => {
     snapshots.set(store, value);
     return value;
   }).finally(() => syncing.delete(store));
   syncing.set(store, promise);
   return promise;
 }
-export function prepareWishes(store) {
-  return sync(store).catch(() => null);
+export function prepareWishes(store, state) {
+  return sync(store, state).catch(() => null);
 }
 function sparks(parent, count = 8, seed = 0) {
   const layer = node(parent, "span", "", "sparks");

@@ -44,8 +44,17 @@ try {
         assert.match(await root.locator(".birthday").innerText(), /31 год/);
         assert.equal(await root.locator(".appointment input").count(),0);
         assert.equal(await root.locator(".dayEntry").count(),0);
+        const capture = root.locator(".inlineCapture");
+        const height = async () => Math.round((await root.locator(".homePlus").boundingBox()).y);
+        const initialHeight = await height();
+        await root.locator(".homePlus").click();
+        const quick = capture.locator(".message");
+        await quick.fill("Проверить длинный текст задачи и сохранить высоту");
+        assert.equal(await height(),initialHeight);
+        await quick.press("Escape");
         await check.click();
-        await tabs.getByText("Задачи").click();
+        await root.locator(".quickMenu").click();
+        await root.locator(".pageTabs").getByText("Задачи").click();
         await root.locator(".taskFilters").waitFor();
         assert.equal(await agenda.locator(".appointment").count(),0);
         await agenda.getByText("Купить кофе").waitFor();
@@ -55,7 +64,7 @@ try {
         await agenda.getByText("Без срока").waitFor();
         assert.equal(await check.count(),0);
         await root.locator(".homePlus").click();
-        const input = root.locator(".quickBar .message");
+        const input = root.locator(".inlineCapture .message");
         await input.fill("Новая задача");
         await input.press("Enter");
         await agenda.getByText("Новая задача").waitFor();
@@ -78,18 +87,89 @@ try {
         await note.fill("Столик на шестерых");
         await root.locator('.dock[data-date] button.confirm').click();
         await root.locator(".journal").waitFor();
-        await root.locator(".sectionHeading button.calendar").click();
+        await root.locator(".stamp button.calendar").click();
         await root.locator(".calendarEvent input").first().press("Escape");
         assert(await root.locator(".planner").evaluate(e => e.scrollWidth <= e.clientWidth + 1));
         if (mobile) {
-          await tabs.getByText("Календарь").click();
+          await root.locator(".dayName").click();
+          await root.locator(".mobileCalendar").click();
           await root.waitFor({state:"detached"});
-          await tabs.getByText("Задачи").click();
+          await tabs.getByText("Проекты").click();
+          await root.locator(".projectShortcuts").getByText("Все задачи").click();
           await agenda.getByText("Новая задача").waitFor();
         } else {
           await page.locator('#board .day[data-date="2025-02-25"]').click();
           await root.locator('.stamp time[datetime="2025-02-25"]').waitFor();
         }
+        await page.addInitScript(()=>{
+          sessionStorage.fixtureRecipient="yes";
+          sessionStorage.plannerPreview = JSON.stringify({
+            version:1, links:[{source:"task",target:"project",kind:"partOf"}],
+            items:[{type:"project",id:"project",title:"Дизайн"},
+              {type:"task",id:"task",slot:"2025-02-18",title:"Палитра"},
+              {type:"task",id:"next",slot:"2025-02-18",title:"Отдать в печать",after:"task"}],
+          });
+        });
+        await page.goto(url);
+        const blocked = root.getByRole("checkbox",{name:"Отдать в печать"});
+        assert(await blocked.isDisabled());
+        const link = root.locator(".projectLink");
+        const titleBox = await root.getByText("Палитра",{exact:true}).boundingBox();
+        const tagBox = await link.boundingBox();
+        assert(tagBox.y < titleBox.y && Math.abs(tagBox.x-titleBox.x)<2);
+        await link.click();
+        assert.equal(await root.locator(".todayAlongside").isVisible(),!mobile);
+        const projectBox = await root.boundingBox();
+        const corner = await root.locator(".projectOverview .feedTask > input").first().evaluate(el => getComputedStyle(el).borderRadius);
+        assert.equal(corner, "4px");
+        const rightActions = await Promise.all([
+          ".quickBar .quickMenu", ".projectSettings summary",
+          ".projectOverview button.sun", "section>.bookHead button.plus"
+        ].map(selector => root.locator(selector).first().boundingBox()));
+        const centers = rightActions.map(box => box.x + box.width / 2);
+        assert(Math.max(...centers) - Math.min(...centers) < 1);
+        assert((await root.locator(".projectOverview .feedTask").first().boundingBox()).height <= 40);
+        if (!mobile) {
+          const todayBox = await root.locator(".todayAlongside").boundingBox();
+          assert.equal(todayBox.x + todayBox.width, width - 12);
+          assert.equal(projectBox.y + projectBox.height, 900 - 12);
+          assert.equal(projectBox.x + projectBox.width, todayBox.x);
+          assert.equal(todayBox.y, projectBox.y);
+          const side = root.locator(".todayAlongside");
+          await side.locator("button.nextWeek").click();
+          await side.locator('.stamp time[datetime="2025-02-19"]').waitFor();
+          await side.locator(".dayName").click();
+          await side.locator('.feedWeek button[data-date="2025-02-18"]').click();
+          await side.locator(".homePlus").click();
+          await side.locator(".sideEntry input").fill("Проверить почту");
+          await side.locator(".sideEntry input").press("Enter");
+          await side.getByRole("checkbox",{name:"Проверить почту"}).waitFor();
+          assert(await root.locator(".projectOverview").isVisible());
+        }
+        await root.locator(".aboutProject").fill("Цвета и шрифты");
+        await capture.locator(".addDaily").click();
+        await quick.fill("Шрифты");
+        await quick.press("Enter");
+        await root.locator(".projectOverview button.sun[aria-pressed=false]").click();
+        await root.locator(".projectTitle button.previousWeek").click();
+        await agenda.getByText("Шрифты",{exact:true}).waitFor();
+        await agenda.locator(".feedTask").filter({has:page.locator('input[aria-label="Палитра"]')}).locator("button.moreDots").click();
+        await root.locator(".taskMenu").getByText("Чек-лист").click();
+        const step = root.locator(".subtasks form input");
+        await step.fill("Основной цвет");
+        await step.press("Enter");
+        await root.locator(".substep input[type=checkbox]").click();
+        assert(await blocked.isEnabled());
+        await agenda.locator(".feedTask").filter({hasText:"Шрифты"}).locator("button.moreDots").click();
+        await root.locator(".taskMenu").getByText("Поручить задачу").click();
+        const sheet = root.locator(".delegation");
+        await sheet.locator("input[type=time]").fill("15:30");
+        await sheet.locator(".shareTask").click();
+        await sheet.waitFor({state:"detached"});
+        await agenda.getByText("Анна · 15:30").click();
+        await sheet.getByText("Отозвать").click();
+        await sheet.waitFor({state:"detached"});
+        assert.equal(await agenda.getByText("Анна · 15:30").count(),0);
         assert.deepEqual(errors, []);
         await page.close();
         console.log(engine.name(),width,"today and tasks OK");

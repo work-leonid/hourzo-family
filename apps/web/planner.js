@@ -1,3 +1,4 @@
+import {taskGallery, galleryStyles} from "./task-gallery.js";
 import { noteEditor } from "./planner-editor.js";
 import {
   renderMarkdown,
@@ -87,13 +88,14 @@ export function taskFromText(text, slot, familyInEntry, currency) {
   return item;
 }
 
-import {setTaskDone} from "./completion.js";
+import {setTaskDone, waitingFor} from "./completion.js";
 export {setTaskDone};
 
 export async function openPlanner(store, lang, page = null) {
   const loadPlanner = store.loadPlanner || store.load;
-  const cached = page && store.cachedPlanner?.();
-  const { locked, mine, doc } = cached || await loadPlanner();
+  const cached = page && !page.initial && store.cachedPlanner?.();
+  const { locked, mine, doc } = page?.initial || cached || await loadPlanner();
+
   if (locked) throw Error("Locked");
   let calendar = doc;
   let previous = mine.planner;
@@ -182,7 +184,8 @@ export async function openPlanner(store, lang, page = null) {
     if (!plans.length) return;
     const list = add(parent, "div", null, "appointments");
     for (const { p, tentative } of plans) {
-      const editable = page && inFeed() && store.editFamilyEvent;
+      const agendaView = page && (inFeed() || parent.closest(".todayAlongside"));
+      const editable = agendaView && store.editFamilyEvent;
       const line = add(list, "div", null, "appointment");
       const color = globalThis.planimo?.eventColor?.(p, year(date));
       if (color) line.style.setProperty("--event-color", color);
@@ -192,7 +195,7 @@ export async function openPlanner(store, lang, page = null) {
         glyph(line, "cake");
       }
       const label = (tentative ? "≈ " : "") + p.name;
-      if (page && inFeed()) {
+      if (agendaView) {
         const content = add(line, editable ? "button" : "span", null, "eventText");
         if (editable) {
           content.dataset.event = "event:" + date + ":" + p.id;
@@ -339,7 +342,7 @@ export async function openPlanner(store, lang, page = null) {
       store.savePreview(model);
       if (!drafts.size) return;
     }
-    if (dirty || running || drafts.size) {
+    if (dirty || running || drafts.size || dialog.querySelector(".taskGallery[aria-busy]")) {
       e.preventDefault();
       e.returnValue = true;
     }
@@ -376,7 +379,7 @@ export async function openPlanner(store, lang, page = null) {
                 "Конфликт. Скопируйте правки перед закрытием.",
                 "Conflict. Copy changes before closing.",
               )
-            : t("Не сохранено.", "Not saved.");
+            : error.status === 413 ? t("Недостаточно места. Удалите часть фото и повторите.","Storage full. Remove some photos and retry.") : t("Не сохранено.", "Not saved.");
         button(status, t("Повторить", "Retry"), flush);
         return false;
       } finally {
@@ -386,6 +389,7 @@ export async function openPlanner(store, lang, page = null) {
     return running;
   }
   async function close() {
+    if (dialog.querySelector(".taskGallery[aria-busy]")) return;
     if (
       drafts.size &&
       !confirm(
@@ -1068,7 +1072,7 @@ export async function openPlanner(store, lang, page = null) {
     summary.title = caption;
     const describe = () => {
       const info = [
-        p.why?.trim(),
+        !page && p.why?.trim(),
         model.focus[p.id]?.trim(),
         p.deadline
           ? t("До ", "By ") +
@@ -1089,7 +1093,7 @@ export async function openPlanner(store, lang, page = null) {
       glyph(summary, "adjust");
     };
     describe();
-    if (page) details.append(...parent.querySelectorAll(".focus,.yearPin"));
+    if (page) details.append(...parent.querySelectorAll(".focus:not(.aboutProject),.yearPin"));
     details.addEventListener("toggle", () => {
       describe();
       if (details.open)
@@ -1874,7 +1878,7 @@ export async function openPlanner(store, lang, page = null) {
     const agenda = card.querySelector(".dayAgenda");
     if (kind === "event") {
       const schedule = agenda.querySelector(".appointments");
-      if (page && mode === "stream") agenda.querySelector(".sectionHeading").after(dock);
+      if (page && mode === "stream") agenda.querySelector(".agendaDivider").after(dock);
       else if (schedule) schedule.after(dock);
       else agenda.prepend(dock);
     } else if (kind === "task") {
@@ -2178,12 +2182,16 @@ export async function openPlanner(store, lang, page = null) {
   moveLegacyNotes();
   const allProjects = () => model.items.filter((i) => i.type === "project");
   const toast = add(dialog, "div", null, "toast");
+  toast.setAttribute("role","status");
+  function undoAction(run) {
+    return roundAction(toast, "undo", t("Отменить","Undo"), run);
+  }
   let hideUndo;
   function rememberMove(item, slot) {
     const before = item.slot;
     if (before === slot) return;
     clearTimeout(hideUndo);
-    toast.textContent = label(slot) + " ";
+    toast.textContent = (slot ? label(slot) : t("Без даты","No date")) + " ";
     if (/^[mw]/.test(slot))
       button(toast, t("Открыть дела", "View tasks"), () => {
         selected = slot.startsWith("m") ? slot.slice(1) + "-01" : slot.slice(1);
@@ -2191,7 +2199,7 @@ export async function openPlanner(store, lang, page = null) {
         toast.replaceChildren();
         render();
       });
-    button(toast, t("Отменить", "Undo"), () => {
+    undoAction(() => {
       toast.replaceChildren();
       if (item.slot === slot && model.items.includes(item)) {
         item.slot = before;
@@ -2252,6 +2260,78 @@ export async function openPlanner(store, lang, page = null) {
     if (projectId) model = connect(model, task.id, projectId, "partOf");
     else if (!task.slot) task.slot = "later";
   }
+  const memberName = id => page?.members?.find(m=>m.userId===id)?.name || t("Семья","Family");
+  const recipients = () => (page?.members || []).filter(m => m.userId !== page.uid &&
+    m.role !== "viewer" && calendar.devices?.some(d=>d.uid===m.userId && ["browser","phone"].includes(d.kind)));
+  const outgoing = item => calendar.assignments?.find(a=>a.from === page?.uid && a.id === item.id);
+  async function share(id, before, change, control) {
+    control.disabled = true;
+    try {
+      if (!await flush()) return false;
+      calendar = await store.assignTask(id, before, change);
+      cache.clear();
+      render();
+      window.dispatchEvent(new Event("hourzo-updated"));
+      return true;
+    } catch {
+      clearTimeout(hideUndo);
+      toast.textContent = t("Не сохранено. Обновите страницу и повторите.","Not saved. Reload and try again.");
+      hideUndo = setTimeout(()=>toast.replaceChildren(),5000);
+      return false;
+    } finally {
+      control.disabled = false;
+    }
+  }
+  function delegate(item) {
+    const prior = outgoing(item);
+    const sheet = add(dialog,"dialog",null,"delegation");
+    sheet.setAttribute("aria-label",t("Поручение","Assignment"));
+    sheet.onclose = () => sheet.remove();
+    const top = add(sheet,"div",null,"sideHeading");
+    add(top,"strong",t("Поручить задачу","Assign task"));
+    roundAction(top,"dismiss",t("Закрыть","Close"),()=>sheet.close());
+    add(sheet,"p",item.title);
+    const to = add(sheet,"select");
+    to.setAttribute("aria-label",t("Кому","Assign to"));
+    for (const m of recipients()) add(to,"option",m.name).value=m.userId;
+    if (prior) to.value=prior.to;
+    const fields = add(sheet,"div",null,"assignmentFields");
+    const date = add(add(fields,"label",t("Дата","Date")),"input");
+    date.type="date";
+    date.value=prior?.slot || (/^\d{4}-/.test(item.slot) ? item.slot : localDate());
+    const time = add(add(fields,"label",t("Напомнить","Reminder")),"input");
+    time.type="time";
+    time.value=prior?.time ?? item.time ?? "";
+    add(sheet,"small",t("Вся семья увидит название, исполнителя, дату, время и статус. Напоминание сработает после синхронизации у получателя, если включены уведомления.",
+      "Everyone in the family can see the title, assignee, date, time and status. Reminders require the recipient to sync with notifications enabled."));
+    const error = add(sheet,"output");
+    const submit = async (change,control) => {
+      if (await share(item.id,prior,change,control)) sheet.close();
+      else error.textContent = t("Не удалось сохранить поручение.","Could not save assignment.");
+    };
+    if (prior) button(sheet,t("Отозвать","Withdraw"),event=>submit(null,event.currentTarget));
+    const save = button(sheet,t("Поделиться с семьёй","Share with family"),event=>{
+      if (to.value && date.value) submit({to:to.value,slot:date.value,time:time.value,title:item.title},event.currentTarget);
+    });
+    save.className="shareTask";
+    save.disabled=!to.options.length;
+    sheet.showModal();
+  }
+  function received(parent, date) {
+    for (const a of calendar.assignments || []) {
+      if (a.to !== page?.uid || (date && a.slot !== date && !(date === localDate() && a.slot < date && !a.done))) continue;
+      const line = add(parent,"div",null,"assignedRow");
+      const check = add(line,"input");
+      check.type="checkbox";
+      check.checked=a.done;
+      check.setAttribute("aria-label",a.title);
+      check.onchange = async () => {
+        if (!await share(a.id,a,{done:check.checked},check)) check.checked=a.done;
+      };
+      const text = add(line,"div",a.title);
+      add(text,"small",[t("От ","From ")+memberName(a.from),a.slot!==date?label(a.slot):"",a.time].filter(Boolean).join(" · "));
+    }
+  }
   function edit(task, anchor, point, review) {
     const menu = add(dialog, "dialog", null, "taskMenu");
     menu.setAttribute("aria-label", review?.length > 1 ? t("Выбрано · ", "Selected · ") + review.length : task.title);
@@ -2267,6 +2347,8 @@ export async function openPlanner(store, lang, page = null) {
         ? { ...task, id: crypto.randomUUID(), done: false }
         : task;
       if (repeat) {
+        if (task.photos) target.photos = structuredClone(task.photos);
+        if (task.checklist) target.checklist = task.checklist.map(({title})=>({title,done:false}));
         delete target.completed;
         delete target.nextId;
         delete target.money;
@@ -2386,7 +2468,42 @@ export async function openPlanner(store, lang, page = null) {
           menu.close();
           anchor.querySelector(".openTask").click();
         });
+        if (store.photos) button(menu,t("Добавить фото","Add photos"),()=>{
+          menu.close();
+          anchor.querySelector(".openTask").click();
+          dialog.querySelector(".documentSheet .taskGallery input[type=file]")?.click();
+        });
         button(menu, t("Параметры задачи", "Task settings"), rename);
+        if (outgoing(task) || (!task.done && recipients().length))
+          button(menu,t("Поручить задачу","Assign task"),()=>{ menu.close(); delegate(task); });
+        button(menu, t("Чек-лист", "Checklist"), () => {
+          menu.close();
+          expandedLists.add(task.id);
+          render();
+          focusList(task);
+        });
+        button(menu, t("После другой задачи", "After another task"), () => {
+          page();
+          const choose = item => {
+            if (item) task.after = item.id;
+            else delete task.after;
+            menu.close();
+            refresh();
+          };
+          button(menu, t("Без условия","No prerequisite"), () => choose(null));
+          const list = add(menu,"div",null,"projectChoices");
+          for (const item of model.items) {
+            if (item.type !== "task" || item.done || item === task) continue;
+            const seen = new Set([task.id]);
+            let parent = item;
+            while (parent && !seen.has(parent.id)) {
+              seen.add(parent.id);
+              parent = index.get(parent.after);
+            }
+            if (!parent) button(list,item.title,()=>choose(item));
+          }
+          back();
+        });
         button(menu, project ? t("Сменить проект", "Change project") : t("Добавить в проект", "Add to project"), chooseProject);
         for (const [kind, label] of [
           ["clock", t("Время и срок", "Time and deadline")],
@@ -2469,7 +2586,7 @@ export async function openPlanner(store, lang, page = null) {
               line.querySelector(".editableTitle"),
             );
           } else if (quickBar && mode === project.id)
-            quickBar.querySelector('[data-entry="note"]').click();
+            dialog.querySelector('[data-entry="note"]').click();
           else body.querySelector(".newProjectNote")?.click();
         });
       button(menu, t("Повторить завтра", "Repeat tomorrow"), () =>
@@ -2498,6 +2615,11 @@ export async function openPlanner(store, lang, page = null) {
           refresh();
         });
       button(menu, t("Удалить", "Delete"), () => {
+        if (outgoing(task)) {
+          menu.close();
+          delegate(task);
+          return;
+        }
         if (
           confirm(
             task.money
@@ -2550,7 +2672,7 @@ export async function openPlanner(store, lang, page = null) {
     if (existing) return existing.focus();
     const editor = add(container, "div", null, "quickProjectNote");
     head.after(editor);
-    const dayBlock = head.closest(".dayEntry,.currentDay");
+    const dayBlock = head.closest(".dayEntry,.currentDay,.todayAlongside");
     const date =
       dayBlock?.querySelector(".stamp time")?.dateTime || localDate();
     const note = { date, text: "" };
@@ -2603,7 +2725,7 @@ export async function openPlanner(store, lang, page = null) {
     (event) => {
       titlePointer =
         root.activeElement?.matches(".editableTitle") &&
-        !!event.target.closest(".feedTask input, .feedTask button");
+        !!event.target.closest(".feedTask input, .feedTask button, .quickBar button, .stamp button");
     },
     true,
   );
@@ -2612,7 +2734,8 @@ export async function openPlanner(store, lang, page = null) {
     titlePointer = false;
     // Wait for the native click. Checkbox changes refresh the feed themselves.
     setTimeout(() => {
-      if (dialog.isConnected && !floating) finishTitleEdit(root.activeElement);
+      if (dialog.isConnected && !floating && !dialog.querySelector(".quickBar>button[aria-expanded=true],.inlineCapture.entering,.dock.editing:not(.quickTask)"))
+        finishTitleEdit(root.activeElement);
     }, 0);
   }
   window.addEventListener("pointerup", releaseTitlePointer, { signal });
@@ -2853,7 +2976,7 @@ export async function openPlanner(store, lang, page = null) {
       (money
         ? t("Сумма убрана", "Amount removed")
         : t("Время убрано", "Time removed")) + " ";
-    button(toast, t("Отменить", "Undo"), () => {
+    undoAction(() => {
       toast.replaceChildren();
       if (
         !model.items.includes(item) ||
@@ -2925,15 +3048,84 @@ export async function openPlanner(store, lang, page = null) {
     if (item.money)
       property("money", price(item.money), t("Изменить сумму", "Edit amount"));
     if (meta.length) add(details, "small", meta.join(" · "));
+    const shared = outgoing(item);
+    if (shared) {
+      check.disabled = true;
+      const b = button(details,[memberName(shared.to),shared.time,shared.done?t("Готово","Done"):""].filter(Boolean).join(" · "),()=>delegate(item));
+      b.className = "listProgress";
+      glyph(b,"bell");
+    }
+    const prerequisite = waitingFor(model,item);
+    if (prerequisite && !item.done) {
+      line.classList.add("waiting");
+      check.disabled = true;
+      add(details,"small",t("После · ","After · ")+prerequisite.title);
+    }
+    if (item.checklist?.length || expandedLists.has(item.id)) {
+      const count = item.checklist?.filter(i=>i.done).length || 0;
+      const toggle = button(details,count+"/"+(item.checklist?.length || 0),()=>{
+        if (!expandedLists.delete(item.id)) expandedLists.add(item.id);
+        render();
+      });
+      toggle.className = "listProgress";
+      toggle.setAttribute("aria-expanded",String(expandedLists.has(item.id)));
+      glyph(toggle,"taskList");
+    }
     const project = projectFor(item);
-    if (project && project.id !== mode && !line.closest(".projectGroup")) {
-      const wrap = add(details, "span", null, "taskProject");
+    if (project && (project.id !== mode || line.closest(".todayAlongside")) && !line.closest(".projectGroup")) {
+      const wrap = add(title, "span", null, "taskProject");
+      title.prepend(wrap);
       projectLabel(wrap, project, project.title);
       if (line.closest(".dayAgenda")) noteButton(wrap, project, line);
     }
   }
+  const expandedLists = new Set();
+  function focusList(item) {
+    const list = [...body.querySelectorAll(".subtasks")].find(el => el.task === item);
+    list?.querySelector("form input")?.focus();
+  }
+  function checklist(parent, item) {
+    const list = add(parent, "div", null, "subtasks");
+    list.task = item;
+    for (const step of item.checklist || []) {
+      const line = add(list,"div",null,"substep");
+      const check = add(line,"input");
+      check.type = "checkbox";
+      check.checked = step.done;
+      check.setAttribute("aria-label",step.title);
+      check.onchange = () => {
+        step.done = check.checked;
+        const done = item.checklist.every(s => s.done);
+        if (done !== !!item.done && !outgoing(item) && (!index.get(item.after) || index.get(item.after).done)) {
+          model = setTaskDone(model,item,done,index);
+          if (done) expandedLists.delete(item.id);
+        }
+        refresh();
+      };
+      const input = simpleInput(line,t("Пункт","Item"),step.title);
+      input.oninput = () => {
+        if (input.value.trim()) {
+          step.title = input.value.trim();
+          check.setAttribute("aria-label",step.title);
+          changed();
+        }
+      };
+      input.onblur = () => {input.value = step.title};
+      roundAction(line,"dismiss",t("Удалить пункт","Remove item"),()=>{
+        item.checklist.splice(item.checklist.indexOf(step),1);
+        refresh();
+      });
+    }
+    entry(list,t("Добавить пункт","Add item"),title=>{
+      if (item.done) model = setTaskDone(model,item,false,index);
+      (item.checklist ??= []).push({title,done:false});
+      refresh();
+      focusList(item);
+    },"step:"+item.id);
+  }
   function row(parent, item, inProject = false) {
     const line = add(parent, "div", null, "task");
+    line.dataset.taskId = item.id;
     line.draggable = true;
     line.ondragstart = (e) => {
       drag = item;
@@ -2997,7 +3189,17 @@ export async function openPlanner(store, lang, page = null) {
       }
     }
     if (!inProject && projectFor(item)) line.title = projectFor(item).title;
-    if (inProject && item.slot && !item.done)
+    if (page && inProject && !item.done && (!item.slot || item.slot === localDate())) {
+      const today = item.slot === localDate();
+      const sun = roundAction(name,"sun",today ? t("Убрать из сегодняшних","Remove from today") :
+        t("На сегодня","Add to today"), () => {
+          const next = today ? "" : localDate();
+          rememberMove(item, next);
+          item.slot = next;
+          refresh();
+        });
+      sun.setAttribute("aria-pressed", String(today));
+    } else if (inProject && item.slot && !item.done)
       button(
         name,
         item.slot === localDate()
@@ -3029,12 +3231,21 @@ export async function openPlanner(store, lang, page = null) {
           openDocument(open, item, projectFor(item), null, () => {
             name.querySelector(".editableTitle").textContent = item.title;
             check.setAttribute("aria-label", item.title);
-            open.classList.toggle("filled", !!item.description?.trim());
+            updateIcon();
           });
         },
       );
       open.classList.add("openTask");
-      open.classList.toggle("filled", !!item.description?.trim());
+      function updateIcon() {
+        const count = item.photos?.length;
+        open.replaceChildren();
+        glyph(open,count ? "photo" : "note");
+        open.classList.toggle("filled", !!item.description?.trim() || !!count);
+        open.title = count ? t("Фото","Photos")+" · "+count : t("Открыть задачу","Open task");
+        open.setAttribute("aria-label",open.title);
+      }
+      updateIcon();
+      roundAction(name, "moreDots", t("Действия с задачей","Task actions"), () => edit(item,line));
       taskMenu(line, item);
     } else
       button(
@@ -3044,6 +3255,7 @@ export async function openPlanner(store, lang, page = null) {
         t("Изменить или перенести", "Edit or move"),
       );
     // Older personal tasks may have notes but no project to receive them.
+    if (expandedLists.has(item.id)) checklist(parent,item);
     if (item.note) noteText(add(parent, "div", null, "legacyNote"), item.note);
     const draftKey = "rename:" + item.id;
     function renameInline(focusInput) {
@@ -3063,7 +3275,7 @@ export async function openPlanner(store, lang, page = null) {
     );
     link.className = "projectLink";
     link.dataset.project = project.id;
-    if (mode !== "stream") glyph(link, "folder");
+    if (mode !== "stream" && !parent.closest(".taskProject")) glyph(link, "folder");
   }
   const expandedDone = new Set();
 
@@ -3119,28 +3331,25 @@ export async function openPlanner(store, lang, page = null) {
       else if (dated && slot < today) add(heading, "small", t("Прошло","Past"));
       for (const item of groups.get(slot).sort(byTime)) row(group, item);
     }
-    if (!groups.size) add(agenda, "p", t("Нет открытых задач", "No open tasks"), "freeDate");
+    if (taskFilter !== "inbox") received(agenda, taskFilter==="today" ? today : null);
+    if (!groups.size && !agenda.childElementCount) add(agenda, "p", t("Нет открытых задач", "No open tasks"), "freeDate");
+    captureRow(agenda);
     taskFold(agenda, "tasks:" + taskFilter, done);
   }
-  function todayAgenda(parent, date, plans, items) {
+  function todayAgenda(parent, date, plans, items, beside = false) {
     const birthdays = plans.filter(({p}) => topic(p) === 6);
     appointments(parent, birthdays, date);
     const schedule = plans.filter(({p}) => topic(p) !== 6);
-    const heading = add(parent, "h2", t("Расписание", "Schedule"), "sectionHeading");
-    if (store.addFamilyEvent)
-      roundAction(heading, "calendar", t("Добавить событие", "Add event"), () =>
+    for (const plan of schedule) appointments(parent,[plan],date);
+    const divider = add(parent, "div", null, "agendaDivider");
+    if (plans.length) divider.classList.add("afterEvents");
+    if (!beside && store.addFamilyEvent)
+      roundAction(parent.closest(".dayContent").querySelector(".stamp"), "calendar", t("Добавить событие", "Add event"), () =>
         parent.closest(".dayContent").querySelector(".dayActions .calendar")?.closest("button").click());
-    for (const plan of schedule) appointments(parent, [plan], date);
-    if (!schedule.length) add(parent, "p", t("Нет событий", "No events"), "freeDate");
-    const tasks = add(parent, "h2", t("Задачи", "Tasks"), "sectionHeading");
     const done = items.filter(i => i.done);
-    if (items.length)
-      add(tasks, "small", ru ? done.length + " из " + items.length + " выполнено"
-        : done.length + " of " + items.length + " completed");
     for (const item of items.filter(i => !i.done).sort(byTime)) row(parent, item);
-    const create = button(parent, t("Добавить задачу", "Add task"), focusEntry);
-    create.className = "addDaily";
-    glyph(create, "plus");
+    received(parent,date);
+    if (!beside) captureRow(quickBar);
     taskFold(parent, date, done);
   }
   function dayAgenda(parent, date, plans, items) {
@@ -3218,6 +3427,7 @@ export async function openPlanner(store, lang, page = null) {
             taskOrderTime(a).localeCompare(taskOrderTime(b)),
         );
       for (const item of active) row(parent, item, true);
+      captureRow(parent);
       const done = items.filter((i) => i.done);
       if (done.length) {
         const fold = add(parent, "div", null, "projectDone");
@@ -3243,6 +3453,8 @@ export async function openPlanner(store, lang, page = null) {
           if (show && !fold.children.length)
             for (const item of done) row(fold, item, true);
         }
+        toggle.append(t("Выполненные","Completed") + " · " + done.length);
+        fold.before(parent.querySelector(".projectTasks"));
         sync();
       }
       return;
@@ -3313,7 +3525,7 @@ export async function openPlanner(store, lang, page = null) {
     }
     dock.querySelector(".message").dispatchEvent(new Event("input"));
   }
-  function dayTitle(parent, d) {
+  function dayTitle(parent, d, beside = false) {
     const today = localDate();
     const relative =
       d === today
@@ -3385,14 +3597,33 @@ export async function openPlanner(store, lang, page = null) {
           weekday: "long",
         }),
     );
-    if (page && mode === "stream") {
+    if (page && (mode === "stream" || beside)) {
+      const fullDay = dateText(d, {weekday:"long"});
+      const heading = relative || fullDay[0].toLocaleUpperCase(lang) + fullDay.slice(1);
+      label.replaceChildren();
+      add(label, "span", heading, "dayTitle");
+      if (relative) date.textContent = fullDay + ", " + date.textContent;
+      label.append(date);
+      glyph(date, "chevronDown");
       const hint = returnToReview ? t("К итогам","Back to summary") : t("Выбрать дату","Choose date");
       label.title = hint;
       label.setAttribute("aria-label", hint + " · " + date.textContent);
       label.removeAttribute("aria-pressed");
-      label.onclick = () => returnToReview ? leaveDay() : quickBar.querySelector(".quickDate").click();
+      const choose = beside ? changeSideDate : go;
+      if (beside) {
+        const picker = feedCalendar(parent, null, choose);
+        picker.popover = "auto";
+        picker.hidden = false;
+        label.onclick = null;
+        label.popoverTargetElement = picker;
+        picker.onbeforetoggle = event => {
+          if (event.newState === "open") picker.showMonth();
+        };
+      } else {
+        label.onclick = () => returnToReview ? leaveDay() : quickBar.querySelector(".quickDate").click();
+      }
       for (const [step, icon, text] of [[-1,"previousWeek",t("Предыдущий день","Previous day")],[1,"nextWeek",t("Следующий день","Next day")]])
-        roundAction(el, icon, text, () => go(shift(d,step)));
+        roundAction(el, icon, text, () => choose(shift(d,step)));
     }
     return content;
   }
@@ -3488,6 +3719,11 @@ export async function openPlanner(store, lang, page = null) {
       drafts.delete(key);
       if (quick) {
         closeFields();
+        if (dock.closest(".inlineCapture")) {
+          render();
+          dialog.querySelector(".homePlus,.addDaily")?.focus({preventScroll:true});
+          return;
+        }
         dock.remove();
         composer(parent, date, null, true);
         return;
@@ -3532,6 +3768,7 @@ export async function openPlanner(store, lang, page = null) {
         const control = roundAction(kinds, icon, label, () => {
           closeFields();
           selects.close();
+          dock.closest(".inlineCapture")?.classList.add("entering");
           state.kind = kind;
           dock.classList.remove("showOptions");
           dock.querySelector(".adjust").setAttribute("aria-expanded", "false");
@@ -3550,6 +3787,7 @@ export async function openPlanner(store, lang, page = null) {
       hints.setAttribute("aria-hidden", "true");
       input.onscroll = () => {
         hints.scrollTop = input.scrollTop;
+        hints.scrollLeft = input.scrollLeft;
       };
     }
     input.rows = 1;
@@ -3653,6 +3891,7 @@ export async function openPlanner(store, lang, page = null) {
           ? date
           : target || date,
       );
+      if (quick && mode === "stream" && target === selected) revealTask(body, task);
     }
     const expandDraft = page && !quick && !edit && roundAction(
       tools, "fullPage", t("Развернуть запись", "Expand journal entry"), () => {
@@ -3715,6 +3954,7 @@ export async function openPlanner(store, lang, page = null) {
       const writing = !!state.kind;
       extra.hidden = state.kind !== "task";
       if (currentProject) {
+        dock.dataset.kind = state.kind;
         for (const b of kinds.children)
           b.setAttribute(
             "aria-pressed",
@@ -3985,7 +4225,6 @@ export async function openPlanner(store, lang, page = null) {
         dialog.scrollTop +=
           block.getBoundingClientRect().top -
           quickBar.getBoundingClientRect().bottom -
-          body.querySelector(".projectTitle").offsetHeight -
           12;
       }
     }
@@ -4024,6 +4263,16 @@ export async function openPlanner(store, lang, page = null) {
   }
 
   function projectDirectory(center) {
+    const links = add(center, "div", null, "projectShortcuts");
+    for (const [name, key] of [[inbox,"inbox"], [t("Все задачи","All tasks"),"all"]]) {
+      const control = button(links, name, () => {
+        taskFilter = key;
+        mode = "tasks";
+        dialog.scrollTop = 0;
+        render();
+      });
+      glyph(control, key === "all" ? "taskList" : "inbox");
+    }
     const list = add(center, "div", null, "projectList");
     if (!allProjects().length) {
       const empty = emptyView(list, "folder", t("Первый проект", "Your first project"),
@@ -4153,6 +4402,8 @@ export async function openPlanner(store, lang, page = null) {
         }
       };
     }
+    if (task && store.photos) taskGallery(sheet,task,store.photos,
+      {add, button, roundAction, glyph, t, changed, flush});
     const content = add(sheet, "div", null, "documentContent");
     const area = noteEditor(content, {
       text: read(),
@@ -4177,7 +4428,7 @@ export async function openPlanner(store, lang, page = null) {
       }
     };
     dialog.scrollTop = 0;
-    (read().trim() ? back : area).focus({ preventScroll: true });
+    (read().trim() || task?.photos?.length ? back : area).focus({ preventScroll: true });
   }
   function notebook(parent, p) {
     const head = add(parent, "div", null, "bookHead");
@@ -4193,15 +4444,16 @@ export async function openPlanner(store, lang, page = null) {
       } else search.focus();
     });
     find.setAttribute("aria-expanded", "false");
-    if (!page)
-      button(head, t("Новая заметка", "New note"), () => {
-        search.value = "";
-        draw();
-        const block = add(list, "div");
-        list.prepend(block);
-        show({ date: localDate(), text: "" }, block);
-        block.querySelector(".noteEditor").focus();
-      }).className = "newProjectNote";
+    const createNote = () => {
+      search.value = "";
+      draw();
+      const block = add(list, "div");
+      list.prepend(block);
+      show({ date: localDate(), text: "" }, block);
+      block.querySelector(".noteEditor").focus();
+    };
+    if (page) roundAction(head, "plus", t("Добавить заметку","Add note"), createNote);
+    else button(head, t("Новая заметка", "New note"), createNote).className = "newProjectNote";
     const search = add(parent, "input", null, "projectSearch");
     search.type = "search";
     search.hidden = true;
@@ -4343,7 +4595,7 @@ export async function openPlanner(store, lang, page = null) {
       const query = search.value.toLowerCase().trim();
       const matches = notes.filter((n) => n.text.toLowerCase().includes(query));
       count.textContent = matches.length || "";
-      head.hidden = page && !notes.length && !query;
+
       for (const note of matches) show(note, add(list, "div"));
       if (query && !matches.length)
         add(list, "small", t("Ничего не найдено", "No results"));
@@ -4417,6 +4669,14 @@ export async function openPlanner(store, lang, page = null) {
   let pendingOpen = false;
   function reviewTasks(items, action) {
     if (!items.length || items.some(item => index.get(item.id) !== item || item.done)) return false;
+    if ((action === "delete" || action === "done") && items.some(outgoing)) {
+      alert(t("Сначала отзовите поручение.","Withdraw the assignment first."));
+      return false;
+    }
+    if (action === "done" && items.some(item => waitingFor(model,item))) {
+      alert(t("Сначала завершите предыдущую задачу.","Finish the prerequisite first."));
+      return false;
+    }
     const count = items.length;
     if (action === "delete") {
       const prompt = count === 1
@@ -4435,7 +4695,7 @@ export async function openPlanner(store, lang, page = null) {
       if (moves.length) {
         clearTimeout(hideUndo);
         toast.textContent = label(action) + (count > 1 ? " · " + moves.length : "") + " ";
-        button(toast, t("Отменить", "Undo"), () => {
+        undoAction(() => {
           toast.replaceChildren();
           for (const {item, before, after} of moves) {
             if (index.get(item.id) === item && item.slot === after) item.slot = before;
@@ -4834,7 +5094,7 @@ export async function openPlanner(store, lang, page = null) {
       updateStrip(d);
     }
   }
-  function feedCalendar(parent, left) {
+  function feedCalendar(parent, left, choose = selectInFeed) {
     const panel = add(parent, "div", null, "feedWeek");
     panel.hidden = true;
     const bar = add(panel, "div", null, "weekBar");
@@ -4848,12 +5108,18 @@ export async function openPlanner(store, lang, page = null) {
     ]) {
       const control = button(bar, "", () => {
         if (offset) draw(monthAt(month, offset));
-        else selectInFeed(localDate());
+        else choose(localDate());
       }, name);
       control.setAttribute("aria-label", name);
       glyph(control, icon);
     }
     const grid = add(panel, "div", null, "strip");
+    if (page && left) {
+      const calendarLink = button(panel,t("Открыть календарь","Open calendar"), () =>
+        document.querySelector('#dayNavigation [data-section="calendar"]')?.click());
+      calendarLink.className = "mobileCalendar";
+      glyph(calendarLink,"calendar");
+    }
     function draw(first) {
       month = first;
       heading.textContent = dateText(first, {month:"long", year:"numeric"});
@@ -4865,8 +5131,8 @@ export async function openPlanner(store, lang, page = null) {
       const today = localDate();
       for (let d = first, end = monthAt(first, 1); d < end; d = shift(d, 1)) {
         const b = button(grid, String(+d.slice(-2)), () => {
-          selectInFeed(d);
-          if (drafts.has("quickTask")) focusEntry();
+          choose(d);
+          if (left && drafts.has("quickTask")) focusEntry();
         });
         if (d === first) b.style.gridColumnStart = start + 1;
         b.dataset.date = d;
@@ -4879,6 +5145,7 @@ export async function openPlanner(store, lang, page = null) {
       }
     }
     panel.showMonth = () => draw(monthAt(selected));
+    if (!left) return panel;
     const toggle = button(panel, t("Фокус дня, недели и месяца", "Day, week and month focus"), () => {
       plans.hidden = !plans.hidden;
       toggle.setAttribute("aria-expanded", String(!plans.hidden));
@@ -4910,6 +5177,11 @@ export async function openPlanner(store, lang, page = null) {
   if (page) {
     header.before(quickBar);
     const sizeBar = new ResizeObserver(([entry]) => {
+      requestAnimationFrame(() => {
+        if (!entry.target.isConnected) return;
+        const height = entry.target.offsetHeight;
+        dialog.style.setProperty("--capture-height", height ? Math.min(height + 14, window.innerHeight * .52) + "px" : "0px");
+      });
       quickBar.style.setProperty(
         "--menu-top",
         entry.target.offsetHeight + 18 + "px",
@@ -5013,10 +5285,37 @@ export async function openPlanner(store, lang, page = null) {
     go(date);
     body.querySelector(".currentDay .dayActions ." + kind)?.closest("button")?.click();
   }
+  function captureRow(parent) {
+    const wrap = add(parent, "div", null, "inlineCapture");
+    const create = parent === quickBar ? quickBar.querySelector(".homePlus") : button(wrap, mode === "tasks" && taskFilter !== "today"
+      ? t("Добавить во входящие","Add to inbox") : t("Добавить задачу", "Add task"), focusEntry);
+    if (parent !== quickBar) {
+      create.className = "addDaily";
+      glyph(create, "plus");
+    }
+    const dock = quickBar.querySelector(".quickTask,.collectionEntry");
+    wrap.append(dock);
+    const input = dock.querySelector(".message");
+    wrap.classList.toggle("entering", !!input.value);
+    wrap.onfocusout = () => requestAnimationFrame(() => {
+      if (wrap.isConnected && !input.value && !wrap.matches(":focus-within") &&
+          !dock.classList.contains("showOptions") && !root.querySelector(":popover-open"))
+        wrap.classList.remove("entering");
+    });
+    wrap.onkeydown = event => {
+      if (event.key === "Escape" && !event.defaultPrevented && !input.value) {
+        wrap.classList.remove("entering");
+        create.focus();
+      }
+    };
+  }
   function focusEntry() {
     closeQuickMenus();
-    quickBar.classList.add("capturing");
-    quickBar.querySelector(".message")?.focus();
+    const wrap = dialog.querySelector(".inlineCapture");
+    wrap?.classList.add("entering");
+    const input = (wrap || quickBar).querySelector(".message");
+    input?.focus({preventScroll:true});
+    if (mode !== "stream") input?.scrollIntoView({block:"nearest"});
   }
   function openSection(key) {
     globalThis.planimo?.closeCalendarEvent?.();
@@ -5140,7 +5439,12 @@ export async function openPlanner(store, lang, page = null) {
     const home = mode === "stream" || mode === "tasks";
     quickBar.classList.toggle("homeBar", home);
     quickBar.classList.remove("capturing");
-    if (home) {
+    if (mode === "stream") {
+      button(quickBar, projects, () => openSection("projects")).className = "homeProjects";
+      roundAction(quickBar, "note", t("Заметка дня","Day note"), () =>
+        body.querySelector(".currentDay .dayActions .note")?.closest("button").click()).classList.add("dailyNote");
+      roundAction(quickBar,"plus",t("Добавить задачу","Add task"),focusEntry).classList.add("homePlus");
+    } else if (home) {
       const tabs = add(quickBar, "div", null, "homeTabs");
       for (const [key, name, icon] of [
         ["stream", t("Сегодня","Today"),"calendar"], ["tasks",t("Задачи","Tasks"),"taskList"]
@@ -5150,6 +5454,7 @@ export async function openPlanner(store, lang, page = null) {
         control.setAttribute("aria-pressed", String(mode === key));
       }
       if (mode === "tasks") add(quickBar,"h1",t("Задачи","Tasks"),"mobileTitle");
+      roundAction(quickBar,"folder",t("Проекты","Projects"),() => openSection("projects")).classList.add("homeProjects");
       roundAction(quickBar,"plus",t("Добавить задачу","Add task"),focusEntry).classList.add("homePlus");
     }
     if (timeline) {
@@ -5181,13 +5486,6 @@ export async function openPlanner(store, lang, page = null) {
     } else if (mode === "projects" || mode === "later") collectionEntry();
     else composer(quickBar, timeline ? selected : localDate(), null, true);
     if ((timeline && !focusedDay) || mode === "review") feedPeriods(quickBar);
-    if (home) {
-      const input = quickBar.querySelector(".message");
-      input.addEventListener("blur", () => requestAnimationFrame(() => {
-        if (input.isConnected && !input.value && !quickBar.matches(":focus-within")) quickBar.classList.remove("capturing");
-      }));
-      if (input.value) quickBar.classList.add("capturing");
-    }
     const active = pageTabs.querySelector(".active")?.textContent;
     trigger(
       pageTabs,
@@ -5231,6 +5529,8 @@ export async function openPlanner(store, lang, page = null) {
       !root.activeElement?.matches("input,textarea,[contenteditable]");
   }
   function updateCalendar({ detail }) {
+    const current = store.current?.();
+    if (current && current.revision > calendar.revision) calendar = current;
     cache.set(detail.year, schedule(detail.year, detail.plans));
     if (canRefresh()) render();
   }
@@ -5238,7 +5538,74 @@ export async function openPlanner(store, lang, page = null) {
     closeDocument?.();
     pendingTitleSort = false;
     if (page) focusedDay = mode === "stream";
+    // Reconcile completed family assignments with the original personal task.
+    for (const a of calendar.assignments || []) {
+      const original = index.get(a.id);
+      if (a.done && a.from === page?.uid && original?.type === "task" && !original.done && !waitingFor(model,original)) {
+        model = setTaskDone(model,original,true,index);
+        index = workspaceIndex([],model);
+        changed();
+      }
+    }
     paintPlanner();
+  }
+  const wideDay = matchMedia("(min-width:1100px)");
+  wideDay.addEventListener("change", () => {
+    if (page && host.hasAttribute("data-project")) render();
+  }, {signal:lifetime.signal});
+  function revealTask(container, task) {
+    requestAnimationFrame(() => {
+      const row = container.querySelector('[data-task-id="' + CSS.escape(task.id) + '"]');
+      row?.scrollIntoView({block:"nearest"});
+    });
+  }
+  function changeSideDate(date) {
+    selected = date;
+    dialog.querySelector(".todayAlongside")?.remove();
+    alongside();
+  }
+  function alongside() {
+    const beside = add(dialog, "aside", null, "todayAlongside");
+    const content = dayTitle(beside, selected, true);
+    drop(content, selected);
+    const agenda = add(content, "div", null, "dayAgenda");
+    const items = model.items.filter(i => i.type === "task" && i.slot === selected);
+    todayAgenda(agenda, selected, events(selected), items, true);
+    const bar = add(beside, "div", null, "sideBar");
+    button(bar, projects, () => mode === "projects" ? go(selected) : openSection("projects")).className = "homeProjects";
+    roundAction(bar, "note", t("Заметка дня","Day note"), () => startEntry(selected, "note"));
+    const key = "sideToday:" + selected;
+    const form = entry(bar, t("Добавить задачу","Add task"), text => {
+      const task = newTask(text, selected);
+      model.items.push(task);
+      refresh();
+      dialog.querySelector(".sideBar .homePlus")?.click();
+      if (task.slot !== selected) savedElsewhere(task.slot);
+      else revealTask(dialog.querySelector(".todayAlongside"), task);
+    }, key);
+    form.className = "sideEntry";
+    form.hidden = !drafts.has(key);
+    const submit = form.querySelector("button");
+    submit.setAttribute("aria-label",submit.title);
+    submit.textContent = "";
+    glyph(submit,"confirm");
+    const input = form.querySelector("input");
+    const plus = roundAction(bar, "plus", t("Добавить задачу","Add task"), () => {
+      form.hidden = false;
+      input.focus({preventScroll:true});
+    });
+    plus.classList.add("homePlus");
+    input.onkeydown = event => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      drafts.delete(key);
+      input.value = "";
+      form.hidden = true;
+      plus.focus();
+    };
+    input.onblur = () => {
+      if (!input.value.trim()) form.hidden = true;
+    };
   }
   function paintPlanner() {
     futureObserver?.disconnect();
@@ -5246,7 +5613,12 @@ export async function openPlanner(store, lang, page = null) {
     closeFields();
     selects.close();
     markDate();
+    const previousDay = dialog.querySelector(".todayAlongside");
+    const dayScroll = previousDay?.scrollTop ?? (projectOrigin?.mode === "stream" ? projectOrigin.scroll : 0);
     body.replaceChildren();
+    previousDay?.remove();
+    host.toggleAttribute("data-daily", page && mode === "stream");
+    host.toggleAttribute("data-project", mode === "projects" || index.get(mode)?.type === "project");
 
     const start = monday(selected),
       end = shift(start, 6);
@@ -5354,7 +5726,7 @@ export async function openPlanner(store, lang, page = null) {
     const tasksMode = page && mode === "tasks";
     dialog.classList.toggle("daily", !!page && timeline);
     dialog.classList.toggle("tasksMode", !!tasksMode);
-    page?.sectionChanged?.(mode);
+    page?.sectionChanged?.(index.get(mode)?.type === "project" ? "projects" : mode);
     feedPayments = page && (timeline || reviewing) ? moneyEntries(model, projectFor) : [];
     dialog.classList.toggle("streaming", tasksMode || timeline || (page && reviewing));
     dialog.classList.toggle("oneDay", timeline && focusedDay);
@@ -5413,7 +5785,7 @@ export async function openPlanner(store, lang, page = null) {
       }
     } else if (mode) {
       const p = index.get(mode);
-      const heading = add(center, "h2", null, "projectTitle");
+      const heading = add(page ? quickBar : center, "h2", null, "projectTitle");
       const progress = document.createElement("span");
       const jobs = index.related(p.id, "task");
       const count = jobs.filter(({ item }) => item.done).length;
@@ -5470,10 +5842,10 @@ export async function openPlanner(store, lang, page = null) {
       const overview = add(center, "div", null, "projectOverview");
       field(
         overview,
-        t("Ради чего?", "What for?"),
+        t("Описание проекта", "Project description"),
         p.why,
         (value) => (p.why = value),
-      ).className = "focus";
+      ).className = "focus aboutProject";
       const y = year(localDate());
       const pin = button(overview, t("В фокусе на ", "Focus for ") + y, () => {
         const years = new Set(p.focusYears);
@@ -5495,21 +5867,22 @@ export async function openPlanner(store, lang, page = null) {
       add(
         overview,
         "h2",
-        page ? t("Задачи", "Tasks") : t("Дела проекта", "Project tasks"),
+        page ? "" : t("Дела проекта", "Project tasks"),
         "projectTasks",
       );
       tasks(overview, "", p);
-      if (page && !jobs.length && !p.entries?.length)
-        emptyView(overview, "folder", t("В проекте пока пусто", "This project is empty"),
-          t("Добавьте первую задачу или сохраните заметку для проекта.", "Add a task or save a note to this project."),
-          [["task", t("Задача", "Task"), "check"], ["note", t("Заметка", "Note"), "note"]].map(([kind,name,icon]) =>
-            [name, () => quickBar.querySelector('[data-entry="' + kind + '"]').click(), icon]));
+      if (store.photos && p.photos?.length) taskGallery(center,p,store.photos,
+        {add, button, roundAction, glyph, t, changed, flush});
       notebook(center, p);
     } else {
       weekStrip(center, start);
     }
     left.hidden = Boolean(mode);
     if (projectPage) {
+      if (page && wideDay.matches && host.hasAttribute("data-split")) {
+        alongside();
+        dialog.querySelector(".todayAlongside").scrollTop = dayScroll;
+      }
       right.remove();
       return;
     }
@@ -5737,14 +6110,6 @@ export async function openPlanner(store, lang, page = null) {
     if (timeline) {
       reflection(add(group, "div", null, "dayText"), selected);
       composer(group, selected);
-      if (page) {
-        const note = button(group, t("Заметка дня", "Day note"),
-          () => group.querySelector(".dayActions .note")?.closest("button").click(),
-          t("Добавить запись", "Add journal entry"));
-        note.className = "dailyNote";
-        glyph(note, "note");
-        group.querySelector(".dayText").before(note);
-      }
       if (!focusedDay) stream(right, !!page, days);
     }
   }
@@ -5852,6 +6217,13 @@ export async function openPlanner(store, lang, page = null) {
   return close;
 }
 const icons = {
+  photo:"M6 4h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3V7q0-3 3-3ZM3 16l5-5 5 5 3-3 5 5M15 9a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0",
+  inbox:"M3 13l4-9h10l4 9v7H3zM3 13h6l1 3h4l1-3h6",
+  chevronDown:"M6 9l6 6 6-6",
+  undo:"M9 4 2 11l7 7M3 11h10q8 0 8 9",
+  sun:"M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2",
+  moreDots:"M5 12h.4m6.4 0h.4m6.4 0h.4",
+  bell:"M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20q2 3 4 0M12 2v1",
   cake: "M3 21v-8q0-3 3-3h12q3 0 3 3v8zM3 15q3 4 6 0 3 4 6 0 3 4 6 0M7 10V6m5 4V5m5 5V6M7 3v-.5M12 2V1m5 2v-.5",
   taskList: "M3 6l2 2 4-5M12 6h9M3 16l2 2 4-5M12 16h9",
   completed: "M2 12l5 5L17 6M12 16l2 2 9-10",
@@ -5893,7 +6265,7 @@ const icons = {
 const styles = `
 :host{display:block;container-type:inline-size}
 :host([data-event]){container-type:normal}
-:host([data-event]) .planner{display:none}
+:host([data-event]) .planner{display:none!important}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 .planner,dialog.taskMenu{--paper:light-dark(#fcfcf9,#202321);--ink:light-dark(#242825,#f4f5f7);--muted:light-dark(#6c726f,#a9aeba);--accent:light-dark(#236cba,#83baff);--line:light-dark(#e8e9ee,#383a41);--hover:light-dark(#eff0ed,#303238);--ui:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:var(--ink);background:var(--paper);border:none;padding:0 4vw;width:100vw;height:100dvh;max-width:none;max-height:none;font:15px/1.45 var(--ui);overflow-wrap:anywhere}
@@ -5957,9 +6329,9 @@ aside>div+div{padding-top:6px}
 .currentDay{margin-bottom:20px}
 article>details{margin:8px 0 16px}
 .task{gap:10px;padding:4px 0;min-height:38px}
-:is(.task,.pendingRow) input{appearance:none;flex:none;border-radius:5px;margin:0;border:1.5px solid light-dark(#afb6c0,#797e88);display:grid;place-items:center;padding:0}
-:is(.task,.pendingRow) input:checked{background:var(--accent);border:0}
-:is(.task,.pendingRow) input:checked:after{content:"";width:8px;height:4px;border:solid var(--paper);border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg)}
+:is(.task,.pendingRow,.assignedRow,.substep) input[type=checkbox]{appearance:none;flex:none;border-radius:4px;margin:0;border:1.5px solid light-dark(#a9afaa,#888f89);display:grid;place-items:center;padding:0}
+:is(.task,.pendingRow,.assignedRow,.substep) input[type=checkbox]:checked{background:var(--accent);border:0}
+:is(.task,.pendingRow,.assignedRow,.substep) input[type=checkbox]:checked:after{content:"";width:8px;height:4px;border:solid var(--paper);border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg)}
 .task>button{opacity:.7}
 .task>button:hover{opacity:1}
 form button{order:-1;padding:4px 2px}
@@ -6191,7 +6563,7 @@ button:active:not(:disabled){opacity:.68}
 }
 .dock{margin-top:10px}
 .dayActions{display:flex;align-items:center;justify-content:flex-end;gap:16px}
-.dayActions button{display:grid;place-items:center;width:32px;height:32px;padding:0;color:var(--ink);border-radius:50%}
+.dayActions button{display:grid;place-items:center;width:32px;height:32px;padding:0;color:var(--ink);border-radius:9px}
 .dayActions button:hover{background:var(--hover)}
 .dayActions .glyph{width:18px;height:18px}
 .dayActions .addTask{margin-left:2px;background:light-dark(#1d1e1e,#f4f5f5);color:var(--sheet)}
@@ -6310,7 +6682,7 @@ button:active:not(:disabled){opacity:.68}
 .dock[data-kind="task"] .compose{flex:1}
 .dock[data-kind="task"] .composerTools{margin:0;gap:8px}
 @container (max-width:360px){.eventActions{gap:6px}.eventClock{padding-inline:6px}}
-:is(.dock,.calendarEvent,.quickProjectNote,.moneyEditor) .roundAction{display:grid;place-items:center;flex:none;width:32px;height:32px;padding:0;border-radius:50%;color:var(--muted)}
+:is(.dock,.calendarEvent,.quickProjectNote,.moneyEditor) .roundAction{display:grid;place-items:center;flex:none;width:32px;height:32px;padding:0;border-radius:9px;color:var(--muted)}
 :is(.dock,.calendarEvent,.quickProjectNote,.moneyEditor) .roundAction:hover{background:var(--hover)}
 :is(.dock,.calendarEvent,.quickProjectNote,.moneyEditor) .roundAction.confirm{color:var(--sheet,var(--paper));background:var(--ink)}
 :is(.dock,.calendarEvent,.quickProjectNote,.moneyEditor) .roundAction.confirm:disabled{background:var(--line);color:var(--muted);cursor:default;opacity:1}
@@ -6383,7 +6755,7 @@ button:active:not(:disabled){opacity:.68}
 .projects .projectTasks .glyph{width:17px;height:17px}
 [role=region].projects .projectOverview .projectTasks{margin:16px 0 0}
 [role=region].projects section>.bookHead{margin-top:16px}
-[role=region].projects .feedTask>input[type=checkbox]{border-radius:50%}
+
 [role=region].projects .feedTask .taskMeta{margin-top:0}
 [role=region].projects .feedTask div.taskTitle{padding:6px 0}
 [role=region] .doneFold summary{list-style:none}
@@ -6565,7 +6937,7 @@ button:active:not(:disabled){opacity:.68}
 #choiceList button:is(:hover,[aria-pressed=true]){background:var(--hover);color:var(--accent)}
 #choiceList button[aria-pressed=true]:after{content:"✓";margin-left:auto}
 .taskPeople{display:flex;gap:4px;flex-wrap:wrap;margin-right:4px}
-.taskPeople button{display:grid;place-items:center;width:32px;height:32px;padding:0;border-radius:50%;color:var(--muted)}
+.taskPeople button{display:grid;place-items:center;width:32px;height:32px;padding:0;border-radius:9px;color:var(--muted)}
 .taskPeople button[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--accent);color:var(--accent)}
 .taskPeople .familyAvatar{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:light-dark(oklch(92% .039 var(--avatar-hue)),oklch(31% .042 var(--avatar-hue)));color:light-dark(oklch(40% .095 var(--avatar-hue)),oklch(89% .07 var(--avatar-hue)));font:600 12px var(--ui)}
 .taskFields .optionFields>.amountField,.moneyEditor .amountField{padding:2px 4px;width:fit-content;max-width:100%;min-width:0;height:34px;gap:1px}
@@ -6613,7 +6985,7 @@ button:active:not(:disabled){opacity:.68}
 [role=region] ::selection{background:color-mix(in srgb,var(--accent) 32%,transparent);color:inherit}
 [role=region] .toast:not(:empty){left:auto;right:16px;transform:none;max-width:calc(100cqw - 32px);box-shadow:0 4px 16px #0002}
 [role=region] :is(.feedTask,.dayAgenda .appointment){font:400 16px/22px var(--ui);min-height:36px;gap:10px}
-[role=region].streaming .dayAgenda input[type=checkbox]{width:17px;height:17px;border-radius:50%}
+[role=region].streaming .dayAgenda input[type=checkbox]{width:17px;height:17px}
 [role=region] .feedTask>div{display:flex;align-items:flex-start;gap:8px;min-width:0}
 [role=region] .feedTask div.taskTitle{flex:1;min-width:0;padding:7px 0}
 .feedTask .editableTitle{display:block;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text;outline:none;caret-color:var(--accent)}
@@ -6621,7 +6993,7 @@ button:active:not(:disabled){opacity:.68}
 [role=region] .feedTask .taskMeta{display:flex;align-items:center;gap:0 12px;flex-wrap:wrap;margin-top:2px}
 [role=region] .feedTask .taskValue{display:inline-flex;align-items:center;gap:4px}
 [role=region] .feedTask .taskValue:has(.property[hidden]){display:none}
-[role=region] .feedTask .clearValue{display:grid;place-items:center;padding:0;width:20px;height:20px;min-height:0;border-radius:50%;background:none;color:var(--muted)}
+[role=region] .feedTask .clearValue{display:grid;place-items:center;padding:0;width:20px;height:20px;min-height:0;border-radius:9px;background:none;color:var(--muted)}
 [role=region] .feedTask .clearValue .glyph{width:14px;height:14px}
 @media(hover:hover) and (pointer:fine){
   [role=region] .feedTask .taskValue:not(:hover,:focus-within) .clearValue{opacity:0;pointer-events:none}
@@ -6647,7 +7019,7 @@ button:active:not(:disabled){opacity:.68}
 }
 .propertyHost>:not(.propertyPanel){display:none!important}
 .propertyActions{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
-.propertyActions .roundAction{width:30px;height:30px;display:grid;place-items:center;border-radius:50%;color:var(--muted)}
+.propertyActions .roundAction{width:30px;height:30px;display:grid;place-items:center;border-radius:9px;color:var(--muted)}
 .propertyActions .confirm{background:var(--ink);color:var(--paper)}
 .propertyPanel:has(.taskPeople,.amountField){container-type:normal;width:fit-content;max-width:calc(100vw - 32px)}
 .propertyPanel .taskPeople{max-width:245px}
@@ -6712,7 +7084,6 @@ button:active:not(:disabled){opacity:.68}
 [role=region] .pendingTasks summary{cursor:pointer;font:500 14px/30px var(--ui);color:var(--ink)}
 [role=region] .pendingRow{display:flex;gap:8px;align-items:center;padding:6px 0;font:400 15px/21px var(--ui)}
 [role=region] .pendingRow div{flex:1;min-width:0;overflow-wrap:anywhere}
-[role=region] .pendingTasks:not(.selecting) .pendingRow input{border-radius:50%}
 [role=region] .pendingRow .pendingTitle{display:block;color:var(--ink);text-align:left;padding:0;font:inherit;overflow-wrap:anywhere;max-width:100%}
 [role=region] .pendingRow small{color:var(--muted);font:400 13px/20px var(--ui)}
 [role=region] .pendingRow button{padding:6px 3px;font:500 13px/20px var(--ui)}
@@ -6720,7 +7091,7 @@ button:active:not(:disabled){opacity:.68}
 
 [role=region] .dayAgenda .dock[data-date][data-kind=task].editing{background:none;margin:0;padding:0;gap:0}
 [role=region] .dayAgenda .dock[data-date][data-kind=task] .compose{position:relative;padding-left:27px}
-[role=region] .dayAgenda .dock[data-date][data-kind=task] .compose:before{content:"";position:absolute;top:10px;left:0;width:17px;height:17px;border:1.5px solid var(--muted);opacity:.65;border-radius:50%;box-sizing:border-box}
+[role=region] .dayAgenda .dock[data-date][data-kind=task] .compose:before{content:"";position:absolute;top:10px;left:0;width:17px;height:17px;border:1.5px solid var(--muted);opacity:.65;border-radius:4px;box-sizing:border-box}
 [role=region] .dayAgenda .dock[data-date][data-kind=task] .message{padding:7px 0;font:400 16px/22px var(--ui);background:none}
 [role=region] .quickBar.todayEntry .quickTask .compose{margin-right:78px}
 [role=region] .quickBar.todayEntry .quickDate .glyph{display:block}
@@ -6739,7 +7110,7 @@ button:active:not(:disabled){opacity:.68}
 [role=region] .quickBar .collectionEntry{grid-area:1/1/2/4;display:flex;align-items:center;margin:0;gap:4px;background:var(--tabs-bg);border-radius:10px;padding:4px 0 4px 13px;height:40px;box-shadow:none;grid-column:1/3}
 .quickBar:has(.collectionEntry)::before{content:"";background:var(--tabs-bg);grid-area:1/1/2/4;height:40px;border-radius:10px}
 .collectionEntry .message{min-width:0;flex:1;padding:0;margin:0;color:var(--ink);font:400 16px/22px var(--ui);background:none;border:none}
-.collectionEntry button{order:0;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;padding:0;background:var(--ink);color:var(--paper)}
+.collectionEntry button{order:0;display:grid;place-items:center;width:30px;height:30px;border-radius:9px;padding:0;background:var(--ink);color:var(--paper)}
 .collectionEntry:has(:placeholder-shown) button{display:none}
 .collectionEntry .glyph{width:17px;height:17px}
 [role=region] .projectList .projectLine{display:flex;gap:8px;align-items:center}
@@ -6805,7 +7176,7 @@ button:active:not(:disabled){opacity:.68}
 @media(hover:hover) and (pointer:fine){
  .feedTask:not(:hover,:focus-within) .openTask:not(.filled),.projectNotes>div:not(:hover,:focus-within):not(.compactNote) .openNote{opacity:0}
 }
-.documentSheet{margin:0 auto;max-width:600px;padding:0 4px 72px;border:none;overflow-wrap:anywhere}
+.documentSheet{width:100%;margin:0 auto;max-width:600px;padding:0 4px 72px;border:none;overflow-wrap:anywhere}
 .documentBar{position:sticky;top:0;z-index:4;background:var(--paper);display:flex;gap:8px;align-items:center;min-height:52px;color:var(--muted);font:500 14px/20px var(--ui)}
 .documentBar span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .documentBar button:first-child{margin-left:-6px}
@@ -6908,7 +7279,7 @@ button:active:not(:disabled){opacity:.68}
 [role=region] .readerBar nav.horizons{padding:0;margin-inline:0}
 [role=region].single .readerBar nav.horizons button{font:500 14px/20px var(--ui);min-height:28px;padding:4px 8px}
 [role=region] .readerBar .pager:empty{display:none}
-[role=region] .period .feedTask input[type=checkbox]{border-radius:50%}
+
 [role=region] .review{padding-top:0}
 [role=region] .reviewHeading{margin:12px 0 6px;gap:4px;flex-wrap:nowrap}
 [role=region] .reviewHeading h2{font:600 15px/22px var(--ui);text-wrap:balance}
@@ -6988,12 +7359,13 @@ button:active:not(:disabled){opacity:.68}
 /* Today and Tasks share the same title, gutter and task rows. */
 [role=region]:is(.daily,.tasksMode):not(.writing) .homeBar{display:flex;align-items:center;gap:8px;height:auto;min-height:64px;padding:14px 4px 10px}
 .homeTabs,.taskFilters{display:flex;align-items:center;gap:3px}
-.homeTabs{background:var(--hover);border-radius:12px;padding:3px;margin-right:auto}
+.homeTabs{margin-right:auto;margin-left:-8px}
 .homeTabs button,.taskFilters button{display:flex;align-items:center;gap:6px;padding:0 10px;min-height:32px;font:500 14px/20px var(--ui);border-radius:9px;color:var(--muted)}
-.homeTabs button[aria-pressed=true]{color:var(--ink);background:var(--paper);box-shadow:0 1px 3px #19271918}
-.homeTabs .glyph,.taskFilters .glyph{width:16px;height:16px}
-[role=region] .homeBar .homePlus{display:grid;place-items:center;width:36px;height:36px;flex:none;padding:0;border-radius:50%;background:var(--ink);color:var(--paper);order:3}
-[role=region] .homeBar .quickMenu{margin:0;background:none}
+.homeTabs button[aria-pressed=true]{color:var(--ink);background:var(--hover);font-weight:600}
+.homeTabs .glyph{display:none}
+.taskFilters .glyph{width:16px;height:16px}
+[role=region] .homeBar .homePlus{display:grid;place-items:center;width:36px;height:36px;flex:none;padding:0;border-radius:10px;background:var(--hover);color:var(--ink);order:3}
+[role=region] .quickBar.homeBar:not(:has(.quickTask,.collectionEntry)) .quickMenu{margin:0;background:none}
 [role=region] .homeBar .quickDate,.mobileTitle,.homeBar:before,
 [role=region] .homeBar:not(.capturing)>:is(.quickTask,.collectionEntry),
 [role=region] .homeBar.capturing>:is(.homeTabs,.homePlus,.mobileTitle){display:none}
@@ -7006,20 +7378,17 @@ button:active:not(:disabled){opacity:.68}
 [role=region].daily .stamp .relativeDay{display:none}
 [role=region].daily .stamp .shortWeekday{font:450 17px/22px var(--ui)}
 .daily .stamp .roundAction,.sectionHeading .roundAction{display:grid;place-items:center;flex:none;width:32px;height:34px;padding:0}
-[role=region] .sectionHeading,[role=region] .dailyNote{display:flex;align-items:center;justify-content:space-between;gap:6px;font:640 17px/24px var(--ui);letter-spacing:-.025em;color:var(--ink);margin:22px 0 6px;padding:0}
+[role=region] .sectionHeading{display:flex;align-items:center;justify-content:space-between;gap:6px;font:640 17px/24px var(--ui);letter-spacing:-.025em;color:var(--ink);margin:22px 0 6px;padding:0}
 [role=region] .sectionHeading:first-child{margin-top:0}
 [role=region] .sectionHeading small,.daily .freeDate{color:var(--muted);font:400 14px/20px var(--ui);letter-spacing:0}
 [role=region] .sectionHeading .roundAction{color:var(--muted);height:26px}
-[role=region] .dailyNote{width:100%;border-radius:0;border-top:1px solid var(--line);padding-top:18px}
-.dailyNote .glyph{order:1;color:var(--muted);width:18px;height:18px;margin-right:6px}
 [role=region] .addDaily{display:flex;align-items:center;gap:10px;padding:7px 0;color:var(--muted);font:400 15px/22px var(--ui)}
 .addDaily .glyph{width:18px;height:18px}
 [role=region]:is(.daily,.tasksMode) .dayAgenda .feedTask{min-height:42px;padding-block:3px;box-sizing:border-box}
-[role=region].daily .dayAgenda .appointment{min-height:41px}
-[role=region].daily .appointment:not(.birthday):has(time):after{display:none}
-[role=region].daily .dayAgenda .eventText:has(time){display:flex;align-items:center;gap:12px}
-[role=region].daily .dayAgenda .eventText time{order:-1;margin:0;width:62px;box-sizing:border-box;padding-right:8px;font:400 15px/19px var(--ui);border-right:3px solid var(--event-color,var(--accent));font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-[role=region].daily .eventText time .glyph,.appointment.birthday:after{display:none}
+[role=region] .dayAgenda .appointment:not(.birthday):has(time):after{display:none}
+[role=region] .dayAgenda .eventText:has(time){display:flex;align-items:center;gap:12px}
+[role=region] .dayAgenda .eventText time{order:-1;margin:0;width:62px;box-sizing:border-box;padding-right:8px;font:400 15px/19px var(--ui);border-right:3px solid var(--event-color,var(--accent));font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+[role=region] .dayAgenda .eventText time .glyph,.appointment.birthday:after{display:none}
 [role=region] .dayAgenda .birthday{background:color-mix(in srgb,var(--event-color,#bb4d72) 10%,var(--paper));border-radius:12px;padding:6px 12px;color:color-mix(in srgb,var(--event-color,#bb4d72) 35%,var(--ink))}
 [role=region] .dayAgenda .birthday:before{display:none}
 .birthday .cake{width:21px;height:21px;color:var(--event-color,#bb4d72)}
@@ -7028,16 +7397,16 @@ button:active:not(:disabled){opacity:.68}
 [role=region].tasksMode article{padding:8px 0}
 [role=region] .homeBar.capturing>.quickDate{display:flex;position:static;margin:0;padding:0;min-width:32px;width:32px;justify-content:center;font-size:0;gap:0;align-self:center}
 [role=region] .homeBar.capturing .quickTask .compose{margin-right:0!important}
-[role=region]:is(.daily,.tasksMode) .feedTask div.taskTitle:has(.taskMeta>:only-child:is(.taskValue,.taskProject)){display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
+[role=region]:is(.daily,.tasksMode) .feedTask div.taskTitle:has(.taskMeta>.taskValue:only-child){display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
 [role=region]:is(.daily,.tasksMode) .feedTask .taskTitle .editableTitle{min-width:0}
-[role=region]:is(.daily,.tasksMode) .feedTask .taskMeta{margin-left:auto}
+[role=region]:is(.daily,.tasksMode) .feedTask .taskMeta{margin-left:auto;flex:0 0 auto;max-width:100%}
 [role=region]:is(.daily,.tasksMode) .doneFold summary:before{content:"›";display:inline-block;margin-right:7px}
 [role=region]:is(.daily,.tasksMode) .doneFold[open] summary:before{transform:rotate(90deg)}
-[role=region].daily .dayAgenda .eventText:has(time){flex-wrap:wrap}
-[role=region].daily .dayAgenda .eventText:has(time)>span{flex:1;min-width:100px}
-[role=region].daily .dayAgenda .eventText time{width:auto;min-width:62px;max-width:100%}
+[role=region] .dayAgenda .eventText:has(time){flex-wrap:wrap}
+[role=region] .dayAgenda .eventText:has(time)>span{flex:1;min-width:100px}
+[role=region] .dayAgenda .eventText time{width:auto;min-width:62px;max-width:100%}
 .taskFilters{gap:6px;margin:15px 0 22px;flex-wrap:wrap}
-.taskFilters button{border-radius:20px;background:var(--hover)}
+.taskFilters button{border-radius:9px;background:var(--hover)}
 .taskFilters span{opacity:.8;font-size:12px}
 .taskFilters button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
 .taskGroup+.taskGroup{border-top:1px solid var(--line);padding-top:17px;margin-top:14px}
@@ -7047,11 +7416,211 @@ button:active:not(:disabled){opacity:.68}
   [role=region].daily:has(.capturing) .currentDay{margin-top:6px}
   [role=region] .homeTabs,.taskListTitle{display:none}
   .mobileTitle{display:block}
-  [role=region] .homeBar .quickMenu{margin-left:auto}
-  [role=region].daily .homeBar:not(.capturing){position:relative;z-index:4;margin-bottom:-64px;background:none;pointer-events:none}
-  .daily .homeBar>*{pointer-events:auto}
-  [role=region].daily:not(.writing) .currentDay .stamp{padding-right:80px;margin-top:14px;min-height:40px}
-  [role=region].daily .stamp .dayName time{font-size:clamp(19px,6.25vw,25px)}
 
 }
+
+[role=region] .sectionHeading small{margin-left:auto}
+[role=region] .toast:not(:empty){display:flex;align-items:center;gap:10px;max-width:min(360px,90vw);padding:5px 7px 5px 13px;background:var(--ink);color:var(--paper);box-shadow:none;border-radius:13px;font-size:14px}
+[role=region] .toast button{color:inherit}
+[role=region] .toast button:hover{background:color-mix(in srgb,currentColor 12%,transparent)}
+[role=region] .toast .undo{display:grid;place-items:center;width:34px;height:34px;padding:0}
+[role=region] .homeProjects{width:34px;height:36px;display:grid;place-items:center;flex:none;padding:0}
+[role=region] .inlineCapture{min-height:46px;margin:3px 0;scroll-margin-block:80px}
+[role=region] .inlineCapture .addDaily{height:46px;width:100%;justify-content:start;gap:11px;border-radius:10px}
+[role=region] .inlineCapture .addDaily:hover{background:none;color:var(--accent)}
+[role=region] .inlineCapture.entering .addDaily,[role=region] .inlineCapture:not(.entering)>:not(.addDaily){display:none}
+[role=region] .inlineCapture.entering>:is(.quickTask,.collectionEntry){display:flex;align-items:center;gap:2px;min-width:0;width:100%;min-height:46px;background:var(--tabs-bg);border:0;padding:6px 7px;margin:0;box-sizing:border-box;border-radius:11px}
+[role=region] .inlineCapture .quickTask .compose{flex:1;min-width:0;margin:0;padding:0}
+[role=region] .inlineCapture .quickTask .message{box-sizing:border-box;display:block;padding:5px 6px;font:400 16px/22px var(--ui);height:32px!important;min-height:32px;max-height:32px;white-space:pre;overflow:auto;scrollbar-width:none}
+[role=region] .inlineCapture .phraseHints{white-space:pre}
+[role=region] .inlineCapture .composerTools,[role=region] .inlineCapture .projectKinds{display:flex;align-items:center;margin:0;padding:0;gap:2px}
+[role=region] .inlineCapture .roundAction{display:grid;place-items:center;padding:0;width:32px;height:32px}
+[role=region] .inlineCapture .projectKinds [aria-pressed=true]{background:var(--paper)}
+[role=region] .inlineCapture .quickTask:not(.showOptions) :is(.taskOptions,.roundAction.dismiss){display:none}
+[role=region] .inlineCapture .quickTask.showOptions{flex-wrap:wrap}
+[role=region] .inlineCapture .quickTask.showOptions .composerTools{width:100%}
+[role=region] .inlineCapture .quickTask[data-kind=note]{flex-wrap:wrap}
+[role=region] .inlineCapture .quickTask[data-kind=note] .compose{flex-basis:100%}
+[role=region] .inlineCapture .quickTask[data-kind=note] .message{height:auto!important;max-height:30dvh;white-space:pre-wrap}
+[role=region] .feedTask button:is(.sun,.moreDots){display:grid;place-items:center;width:30px;height:34px;padding:0;flex:none;color:var(--muted);border-radius:9px}
+[role=region] .feedTask .moreDots .glyph{stroke-width:3.6}
+[role=region] .feedTask .sun[aria-pressed=true]{color:var(--accent);background:var(--hover)}
+[role=region] .jobGroup{font:550 14px/20px var(--ui);color:var(--muted);margin:16px 0 6px}
+@media(max-width:700px){
+ [role=region] .homeBar .homeProjects{margin-left:auto}
+}
+
+[role=region] .inlineCapture.entering .dock.quickTask{flex-direction:row;flex-wrap:nowrap;border-radius:11px}
+[role=region] .inlineCapture.entering .dock.quickTask:is(.showOptions,[data-kind=note]){flex-wrap:wrap}
+[role=region] .inlineCapture .quickTask .message{width:100%}
+[role=region] .inlineCapture .quickTask .composerTools{flex:none}
+[role=region] .inlineCapture .quickTask.showOptions .composerTools{flex-wrap:wrap}
+[role=region] .feedTask .listProgress{display:flex;white-space:nowrap;max-width:100%;overflow:hidden;align-items:center;gap:4px;color:var(--muted);padding:2px 4px;font:450 13px/20px var(--ui)}
+[role=region] .listProgress .glyph{width:16px;height:16px}
+[role=region] .feedTask div.taskTitle:has(.listProgress:only-child){display:flex;align-items:center;flex-wrap:wrap}
+[role=region] .feedTask .taskMeta:has(.listProgress:only-child){margin-left:auto;max-width:100%;margin-top:0}
+[role=region]:is(.daily,.tasksMode) .feedTask .openTask:not(.filled){display:none}
+[role=region]:is(.daily,.tasksMode) .feedTask div.taskTitle:has(.listProgress:only-child){gap:2px 8px;align-items:baseline}
+[role=region]:is(.daily,.tasksMode) .feedTask .editableTitle{flex:1 1 auto}
+[role=region] .feedTask .taskMeta:has(.taskProject:only-child){margin-top:0}
+[role=region] .feedTask .taskProject{max-width:100%}
+[role=region] .feedTask .taskProject button.projectLink{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+[role=region] .feedTask .taskProject button.projectLink:before{content:"";display:inline-block;background:var(--accent);width:7px;height:7px;border-radius:50%;margin-right:6px}
+[role=region] .feedTask.waiting .taskTitle{color:var(--muted)}
+[role=region] .subtasks{padding:0 0 10px 26px}
+[role=region] :is(.substep,.subtasks form,.sideEntry,.sideHeading){display:flex;align-items:center;gap:8px;min-height:40px;margin:0}
+[role=region] :is(.substep,.subtasks form,.sideEntry) input:not([type=checkbox]){flex:1;min-width:0;font:400 16px/22px var(--ui);border:0;background:none;padding:5px;color:var(--ink)}
+[role=region] .substep input:checked+input{text-decoration:line-through;color:var(--muted)}
+[role=region] .substep button{color:var(--muted);width:32px;height:32px;padding:6px}
+[role=region] .substep .glyph{width:16px;height:16px}
+[role=region] .aboutProject{min-height:32px;display:block;width:100%;font:400 15px/22px var(--ui);color:var(--muted);padding:3px 0}
+[role=region] .projectTasks:empty{display:none}
+.todayAlongside{display:none}
+@media(min-width:1100px){
+ :host([data-split]:not([data-event])) .planner:not(.writing) .todayAlongside{display:flex;position:fixed;right:var(--panel-gap);top:calc(var(--toolbar) + var(--panel-gap));bottom:var(--panel-gap);width:var(--today-width);box-sizing:border-box;background:var(--paper);padding:0 24px;scroll-padding-block:90px 135px;overflow:auto;overscroll-behavior:contain;border-radius:0 var(--panel-radius) var(--panel-radius) 0}
+ .sideHeading h2{font:650 24px/30px var(--ui);margin:0}
+ .sideHeading span{color:var(--muted);font-size:14px}
+}
+
+[role=region] .delegation{width:min(370px,94vw);box-sizing:border-box;padding:18px 20px;border:0;border-radius:18px;color:var(--ink);background:var(--paper);font:400 16px/22px var(--ui)}
+.delegation::backdrop{background:#1115}
+.delegation .sideHeading{justify-content:space-between}
+.delegation :is(select,input){display:block;min-width:0;width:100%;box-sizing:border-box;border:0;border-radius:9px;padding:8px;background:var(--hover);color:var(--ink);font:400 16px/22px var(--ui)}
+.assignmentFields{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
+.assignmentFields label,.delegation small,.assignedRow small{min-width:0;color:var(--muted);font:400 13px/19px var(--ui);display:block}
+.delegation .shareTask{display:block;background:var(--ink);color:var(--paper);width:100%;padding:10px;margin-top:16px}
+[role=region] .assignedRow{display:flex;align-items:center;gap:10px;padding:9px 0}
+.assignedRow input:checked+div{text-decoration:line-through}
+
+/* Both panes scroll independently inside the same rounded outline. */
+@media(min-width:701px){
+ :host([data-split]:not([data-event],[data-writing]))::before{
+   content:"";position:absolute;inset:0 calc(-1 * var(--today-width)) 0 0;pointer-events:none;
+   border-radius:var(--panel-radius);box-shadow:0 0 0 1px light-dark(#15271c12,#ffffff16),0 5px 22px #17271d0e,0 2px 5px #17271d08;
+ }
+ :host([data-split]:not([data-writing])) .planner{border-radius:var(--panel-radius)}
+}
+@media(min-width:1100px){
+ :host([data-project][data-split]:not([data-writing])) .planner{border-radius:var(--panel-radius) 0 0 var(--panel-radius)}
+ :host([data-project][data-split]:not([data-event],[data-writing]))::after{
+   content:"";position:absolute;inset:20px 0 20px auto;border-left:1px solid var(--line,light-dark(#17271d14,#ffffff20));pointer-events:none
+ }
+}
+[role=region].projects .quickBar:has(.projectTitle){height:auto;min-height:56px;align-items:center;padding:10px 0 6px;gap:4px}
+[role=region].projects .quickBar .pageTabs{top:100%;z-index:5}
+[role=region].projects .quickBar .projectTitle{position:static;z-index:auto;grid-area:1/1/2/3;min-width:0;padding:0;margin:0;gap:3px;font:640 22px/29px var(--ui);letter-spacing:-.035em}
+[role=region].projects .projectTitle .projectName{min-width:0;overflow-wrap:anywhere}
+[role=region].projects .quickBar .quickMenu{background:none;color:var(--muted);align-self:center;margin:0}
+[role=region].projects .projectOverview{position:relative}
+[role=region].projects .projectOverview>.feedTask{min-height:36px;padding-block:0}
+[role=region].projects .projectOverview .aboutProject{margin-bottom:7px}
+[role=region].projects .projectOverview .inlineCapture{min-height:36px;margin:0}
+[role=region].projects .projectOverview .addDaily{height:36px}
+[role=region].projects section>.bookHead{border-top:1px solid var(--line);margin-top:12px;padding-top:8px}
+[role=region].projects section>.bookHead .roundAction{width:32px;height:32px;border-radius:9px}
+/* Keep the day action aligned with the header even when sibling tools are hidden. */
+[role=region].projects .projectOverview .feedTask button.sun{order:2;width:32px;height:36px}
+[role=region].projects .projectOverview .feedTask>div{gap:4px}
+[role=region].projects .projectOverview .feedTask .openTask{margin-right:0}
+@media(pointer:coarse){
+ [role=region].projects .projectOverview .feedTask button.sun{height:40px;width:40px;margin-right:-4px}
+ [role=region].projects .projectOverview .feedTask button.moreDots{width:40px;height:40px}
+ [role=region].projects .projectOverview .addDaily{height:40px}
+}
+[role=region].projects section>.bookHead h2{margin-right:auto}
+[role=region].projects .aboutProject{box-sizing:border-box;padding:3px 34px 3px 0;margin:0}
+[role=region].projects .projectSettings summary{position:absolute;top:0;right:0;display:grid;place-items:center;width:32px;height:32px;margin:0;border-radius:8px}
+[role=region].projects .projectSettings summary span{display:none}
+[role=region].projects .projectSettings summary .glyph{margin:0}
+[role=region].projects .projectSettings[open] summary,[role=region].projects .projectSettings summary:hover{background:var(--hover)}
+[role=region].projects .projectOverview .projectTasks button{width:auto;gap:6px;font-size:14px;display:flex;align-items:center}
+[role=region].projects .jobGroup{margin:22px 0 5px;font:550 14px/20px var(--ui)}
+[role=region] .feedTask .moreDots{background:none}
+[role=region] .feedTask button.sun[aria-pressed=true]{background:none}
+@media(hover:hover) and (pointer:fine){
+ [role=region] .feedTask:not(:hover,:focus-within) :is(button.moreDots,button.sun[aria-pressed=false],.writeProjectNote){opacity:0}
+}
+@media(hover:none), (pointer:coarse){
+ [role=region].projects .feedTask .openTask:not(.filled){display:none}
+ [role=region] .feedTask button:is(.sun,.moreDots){width:34px;height:38px}
+}
+@media(forced-colors:active){[role=region] input[type=checkbox]{appearance:auto}}
+/* The footer stays in the planner scrollport, including in split view. */
+[role=region].daily:not(.writing),[role=region].projects .todayAlongside:not([hidden]){flex-direction:column}
+[role=region].daily:not(.writing){display:flex;padding-inline:clamp(16px,6cqw,24px)}
+[role=region].daily:not(.writing)>main{flex:1 0 auto;width:100%;padding-block:0 calc(12px + var(--capture-height,0px));margin-block:0}
+[role=region].daily:not(.writing) .quickBar.homeBar,[role=region] .sideBar{
+ position:sticky;top:auto;bottom:0;order:20;flex:none;display:flex;align-items:center;gap:8px;
+ width:100%;height:auto;min-height:66px;padding:11px 0 calc(11px + env(safe-area-inset-bottom));
+ margin:0 auto;background:var(--paper);pointer-events:auto;border-top:1px solid var(--line);z-index:12
+}
+[role=region].daily .homeBar .pageTabs{inset:auto auto 100% 0}
+[role=region].daily .homeBar .feedWeek{position:fixed;inset:calc(env(safe-area-inset-top) + 90px) 0 auto;margin:auto;width:min(360px,calc(100vw - 28px));padding:16px;border-radius:16px;max-height:calc(100dvh - 175px)}
+:host([data-split]) [role=region].daily .homeBar .feedWeek{inset:calc(var(--toolbar) + var(--panel-gap) + 88px) calc(var(--panel-gap) + 16px) auto auto;width:calc(var(--planner-width) - 32px)}
+[role=region] .feedWeek .strip button{height:39px;border-radius:10px}
+[role=region] .feedWeek .strip button.active{background:var(--accent);color:var(--paper)}
+.feedWeek .strip button.active.marked:after{background:currentColor}
+.mobileCalendar{display:none}
+[role=region].daily .homeBar .inlineCapture{display:none}
+[role=region].daily .homeBar .inlineCapture.entering{display:block;position:absolute;bottom:100%;left:-6px;right:-6px;margin:0;padding:7px 0;background:var(--paper);max-height:52dvh;overflow:auto}
+[role=region].daily .homeBar .inlineCapture .quickTask .compose{margin:0}
+[role=region].daily .homeBar .inlineCapture .quickTask .composerTools{position:static}
+[role=region].daily .quickBar.homeBar>button:not(.quickDate),[role=region] .sideBar>button{
+ display:grid;place-items:center;flex:none;width:42px;height:42px;padding:0;margin:0;border-radius:var(--control-radius,12px);background:none;color:var(--muted)
+}
+[role=region].daily .quickBar.homeBar>button.homeProjects,[role=region] .sideBar>button.homeProjects{margin:0 auto 0 -7px;width:auto;padding:0 7px;font:540 16px/22px var(--ui);color:var(--ink)}
+[role=region].daily .quickBar.homeBar>button.dailyNote{order:2}
+[role=region].daily .quickBar.homeBar>button.homePlus,[role=region] .sideBar>button.homePlus{background:var(--accent);color:var(--paper)}
+[role=region].daily .homeBar>button .glyph,[role=region] .sideBar .glyph{width:21px;height:21px}
+[role=region].daily .homeBar>button.homePlus .glyph,[role=region] .sideBar .homePlus .glyph{width:24px;height:24px}
+[role=region].daily .quickBar.homeBar>button:not(.homePlus):is(:hover,[aria-expanded=true]),[role=region] .sideBar>button:not(.homePlus):hover{background:var(--hover)}
+[role=region].daily .toast:not(:empty){z-index:14;bottom:calc(85px + var(--capture-height,0px) + env(safe-area-inset-bottom))}
+[role=region].daily:not(.writing) .currentDay .stamp,[role=region] .todayAlongside .stamp{
+ display:flex;position:sticky;top:0;z-index:3;align-items:center;gap:4px;margin:0 -8px 6px 0;padding:20px 0 12px;min-height:0;background:var(--paper)
+}
+[role=region] :is(.currentDay,.todayAlongside) .stamp .dayName:has(.dayTitle){display:flex;flex:1;flex-direction:column;align-items:flex-start;gap:3px;margin:0;padding:0;background:none}
+[role=region] .stamp .dayTitle{font:670 26px/32px var(--ui);letter-spacing:-.035em;color:var(--ink)}
+[role=region] .stamp .dayName .dayTitle+time{display:flex;align-items:center;gap:5px;white-space:normal;color:var(--muted);font:400 14px/20px var(--ui);letter-spacing:0}
+.dayTitle+time .glyph{width:15px;height:15px;order:1}
+[role=region] :is(.currentDay,.todayAlongside) .stamp .roundAction{display:grid;place-items:center;width:36px;height:40px;flex:none;padding:0;color:var(--muted)}
+[role=region] .dayAgenda>.agendaDivider{position:relative;margin:0;height:0}
+[role=region] .dayAgenda>.agendaDivider.afterEvents{margin:16px 0 14px;border-top:1px solid var(--line)}
+[role=region] .currentDay .stamp button.calendar{order:1}
+[role=region] .currentDay .stamp button:is(.previousWeek,.nextWeek){order:2}
+[role=region].daily{scroll-padding-block:90px calc(80px + var(--capture-height,0px) + env(safe-area-inset-bottom))}
+[role=region].daily .currentDay .stamp .glyph.calendar{width:17px;height:17px}
+[role=region] .currentDay .stamp .dayTitle+time{flex-wrap:wrap;gap:1px 4px}
+[role=region]:is(.daily,.projects,.tasksMode) .dayAgenda .feedTask{min-height:38px;padding-block:1px}
+[role=region].daily .dayAgenda .appointment{min-height:36px}
+[role=region] .feedTask .taskProject{height:22px;flex-basis:100%;margin-bottom:2px}
+[role=region] .feedTask .taskProject button.projectLink{padding:0;font:500 13px/18px var(--ui);color:var(--muted)}
+[role=region] .feedTask:has(.taskProject)>input[type=checkbox]{margin-top:34px}
+[role=region] .dayAgenda .feedTask .editableTitle{flex:1 1 auto}
+[role=region] .dayAgenda .substep input[type=checkbox]{width:17px;height:17px}
+[role=region] .feedTask:has(.taskProject)>div>button{align-self:center;position:relative;top:12px}
+[role=region] .feedTask .taskProject button.projectLink:hover{color:var(--accent)}
+[role=region] .subtasks{padding:0 0 8px 27px}
+[role=region] .substep{gap:10px;min-height:34px}
+[role=region] .subtasks form{min-height:34px}
+@media(pointer:coarse){
+ [role=region] :is(.substep,.subtasks form){min-height:38px}
+}
+[role=region] .substep input:not([type=checkbox]){padding-inline:0}
+.projectShortcuts{padding:6px 0 12px;border-bottom:1px solid var(--line);margin-bottom:12px}
+[role=region] .projectShortcuts button,.feedWeek .mobileCalendar{align-items:center;gap:10px;font:400 16px/22px var(--ui);padding:10px 0}
+.projectShortcuts button{display:flex;width:100%}
+.projectShortcuts .glyph,.mobileCalendar .glyph{width:18px;height:18px;color:var(--muted)}
+@media(max-width:700px){
+ .feedWeek .mobileCalendar{display:flex}
+ [role=region].daily:not(.writing){padding-inline:clamp(16px,5vw,20px);padding-top:env(safe-area-inset-top)}
+ [role=region].daily .quickBar.homeBar>button:not(.quickDate,.homeProjects){width:44px;height:44px}
+}
+@media(min-width:1100px){
+ .todayAlongside>.dayContent{flex:1 0 auto;padding-bottom:16px}
+ .todayAlongside:has(.sideEntry:not([hidden]))>.dayContent{padding-bottom:70px}
+ .sideBar .sideEntry{position:absolute;bottom:calc(100% + 7px);inset-inline:0;background:var(--tabs-bg);border-radius:12px;padding:4px 7px}
+ .sideBar .sideEntry button{display:grid;place-items:center;width:34px;height:34px;color:var(--accent)}
+ .todayAlongside .feedWeek:popover-open{position:fixed;inset:calc(var(--toolbar) + var(--panel-gap) + 88px) calc(var(--panel-gap) + 16px) auto auto;margin:0;width:calc(var(--planner-width) - 32px);max-height:calc(100dvh - var(--toolbar) - 126px);background:var(--paper);color:var(--ink);border:0;border-radius:16px;box-shadow:0 5px 24px #0002,0 0 0 1px var(--line);padding:16px}
+}
+${galleryStyles}
 `;

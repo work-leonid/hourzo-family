@@ -212,6 +212,7 @@ export function nextTask(task, id, shift) {
     "cadence",
   ])
     if (task[key] !== undefined) next[key] = task[key];
+  if (task.checklist) next.checklist = task.checklist.map(({ title }) => ({title, done:false}));
   return next;
 }
 

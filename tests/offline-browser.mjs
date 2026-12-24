@@ -56,7 +56,8 @@ try {
   await page
     .locator("input[type=file]")
     .setInputFiles(await (await download).path());
-  await page.locator("#dayNavigation [data-section=calendar]").click();
+  await page.locator("[data-planner-root] .dayName").click();
+  await page.locator("[data-planner-root] .mobileCalendar").click();
   await page.locator("#mobileMonth button").first().waitFor();
   await enable();
   await goto("/?open=task");
@@ -67,6 +68,58 @@ try {
   await input.fill("Original task");
   await input.press("Enter");
   await saved;
+  // A shopping list should keep its product links after a cold offline launch.
+  const links = Array.from({length:12}, (_, i) => "https://example.org/catalog/item-" + (i + 1));
+  const sheet = planner.locator(".documentSheet");
+  const editor = sheet.locator(".noteEditor");
+  await planner.locator(".feedTask button.moreDots").click();
+  await planner.locator(".taskMenu").getByText("Open task", {exact:true}).click();
+  const savedLinks = page.waitForResponse(
+    r => r.request().postDataJSON?.()?.op === "saveWishes" && r.ok(),
+  );
+  await editor.evaluate((el, urls) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", urls.join("\n"));
+    el.dispatchEvent(new ClipboardEvent("paste", {clipboardData:data, bubbles:true}));
+  }, links);
+  await savedLinks;
+  const photos = sheet.locator(".photoGrid img[src]");
+  const picker = sheet.locator("input[type=file]");
+  const photo = {name:"sample.png",mimeType:"image/png",buffer:readFileSync("dist/icon-192.png")};
+  const uploaded = page.waitForResponse(r => r.request().postDataJSON?.()?.photos?.added?.length === 12 && r.ok());
+  await picker.setInputFiles(Array(12).fill(photo));
+  await uploaded;
+  await photos.nth(11).waitFor();
+  await sheet.locator(".photoGrid button").first().click();
+  const viewer = sheet.locator(".photoViewer");
+  await viewer.getByLabel("Price").fill("39.90");
+  await viewer.getByLabel("Item code").fill("ABC-123");
+  await viewer.getByLabel("Size").fill("M");
+  await viewer.getByLabel("Link").fill(links[0]);
+  const detailsSaved = page.waitForResponse(r=>r.request().postDataJSON?.()?.op==="saveWishes" && r.ok());
+  await viewer.getByLabel("Favorite",{exact:true}).click();
+  await detailsSaved;
+  await viewer.getByLabel("Back to photos").click();
+  await sheet.getByLabel("Back",{exact:true}).click();
+  // Evict local ciphertext and force a fresh download before going offline.
+  await page.evaluate(async () => {
+    const db = await new Promise(resolve => {
+      const request = indexedDB.open("hourzo-archive");
+      request.onsuccess = () => resolve(request.result);
+    });
+    const tx = db.transaction("copies","readwrite");
+    const store = tx.objectStore("copies");
+    const req = store.getAllKeys();
+    req.onsuccess = () => req.result.filter(k=>k.includes("/photo/")).forEach(k=>store.delete(k));
+    await new Promise(resolve=>tx.oncomplete=resolve);
+    db.close();
+  });
+  const readPhoto = page.waitForResponse(r => r.request().postDataJSON?.()?.op === "readTaskPhoto" && r.ok());
+  await page.reload();
+  await readPhoto;
+  await planner.locator(".feedTask .openTask.filled").click();
+  await sheet.getByText("Available offline · 12/12").waitFor();
+  await sheet.getByLabel("Back",{exact:true}).click();
   const eventPath = "/?year=2027&month=7";
   await goto(eventPath);
   await page.locator("#mobileMonth button").first().click();
@@ -89,6 +142,23 @@ try {
     .filter({ hasText: /Offline/ })
     .waitFor();
   await goto("/?open=task");
+  await planner.locator(".feedTask .openTask.filled").click();
+  await photos.nth(11).waitFor();
+  await sheet.getByText("Available offline · 12/12").waitFor();
+  await sheet.locator(".photoGrid button").first().click();
+  assert.equal(await viewer.getByLabel("Item code").inputValue(),"ABC-123");
+  assert.equal(await viewer.locator("a").getAttribute("href"),links[0]);
+  assert.equal(await viewer.getByLabel("Favorite",{exact:true}).getAttribute("aria-pressed"),"true");
+  await viewer.getByLabel("Next photo").click();
+  await viewer.locator(".photoViewport img[src]").evaluate(img=>img.decode());
+  await viewer.getByLabel("Back to photos").click();
+  console.log("12 encrypted photos and item details available offline");
+  await picker.setInputFiles(photo);
+  await sheet.getByText("Available offline · 13/13").waitFor();
+  await sheet.locator(".documentBar button:enabled").waitFor();
+  assert.deepEqual(await editor.locator("a").evaluateAll(nodes => nodes.map(a => a.href)), links);
+  await sheet.getByLabel("Back",{exact:true}).click();
+  console.log("12 task links available offline after navigation");
   const title = planner
     .locator(".editableTitle")
     .filter({ hasText: "Original task" });
@@ -122,7 +192,8 @@ try {
     .getByText("Revised event", { exact: true })
     .first()
     .waitFor({ state: "attached" });
-  await page.locator("#dayNavigation [data-section=stream]").click();
+  await planner.locator(".dayName").click();
+  await planner.locator(".weekBar").getByLabel("Today").click();
   await planner.locator(".doneFold summary").click();
   await planner.getByText("Revised task", { exact: true }).first().waitFor();
   assert(
@@ -168,6 +239,16 @@ try {
     await page.evaluate(() => window.planimo.draft("planner")),
     null,
   );
+  await planner.locator(".feedTask .openTask.filled").click();
+  await sheet.getByText("Available offline · 13/13").waitFor();
+  await sheet.locator(".photoGrid button").last().click();
+  const removed = page.waitForResponse(r=>r.request().postDataJSON?.()?.photos?.removed?.length===1 && r.ok());
+  page.once("dialog",dialog=>dialog.accept());
+  await viewer.getByLabel("Remove photo").click();
+  await removed;
+  await viewer.getByLabel("Back to photos").click();
+  await sheet.getByText("Available offline · 12/12").waitFor();
+  console.log("Offline photo survived interrupted replay and deletion was committed");
   await goto(eventPath);
   await page.locator("#mobileMonth button").first().waitFor();
   await page.evaluate(() => window.planimo.calendarSaved());

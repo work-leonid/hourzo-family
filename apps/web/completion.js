@@ -7,6 +7,9 @@ export function todayOnDevice(now = new Date()) {
     .toISOString()
     .slice(0, 10);
 }
+export function waitingFor(model, item) {
+  return item.after && model.items.find(t => t.id === item.after && t.type === "task" && !t.done);
+}
 export function setTaskDone(
   model,
   item,
@@ -14,6 +17,7 @@ export function setTaskDone(
   index = workspaceIndex([], model),
 ) {
   const projectFor = (task) => index.related(task.id, "project")[0]?.item;
+  if (done && waitingFor(model, item)) return model;
   item.done = done;
   const project = projectFor(item);
   if (item.done) {

@@ -829,7 +829,7 @@ form {
   height:30px;
   padding:0 10px;
   margin-right:2px;
-  border-radius:20px;
+  border-radius:9px;
   font-size:12px;
   font-weight:550;
   color:var(--control-ink);
@@ -2110,7 +2110,7 @@ body:not(.wishes-view) header:has(#scopeMonthButton) #yearButton {display:none}
     place-items:center;
     width:32px;
     height:32px;
-    border-radius:50%;
+    border-radius:9px;
   }
   body:has(header #wishes) #mobileMonth [aria-current] > span {box-shadow:inset 0 0 0 1px var(--control-accent)}
   body:has(header #wishes) #mobileMonth [aria-pressed=true] > span {
@@ -2442,7 +2442,7 @@ body:has(#mobileDays.calendarDay) #mobileQuick {display:none}
   .calendarTask .dayCheck {
     appearance:none;display:grid;place-items:center;flex:none;
     margin:0 6px 0 0;padding:0;width:17px;height:17px;
-    border:1.5px solid light-dark(#afb6c0,#797e88);border-radius:50%;cursor:pointer;
+    border:1.5px solid light-dark(#afb6c0,#797e88);border-radius:4px;cursor:pointer;
   }
   :is(#mobileDays,#agenda).calendarDay :is(.dayTask,.dayEvent){border-radius:8px}
   .calendarTask .dayCheck:checked {background:var(--control-accent);border-color:var(--control-accent)}
@@ -2458,7 +2458,7 @@ body:has(#mobileDays.calendarDay) #mobileQuick {display:none}
   :is(#mobileDays,#agenda).calendarDay .dayEvent:before {height:18px;width:3px;margin-inline:7px;border:0;border-radius:3px;background:var(--event-color)}
   .dateEditor:not(:empty) {display:flex;flex-wrap:wrap;align-items:center;padding:4px 6px 4px 12px;gap:6px;border-radius:10px;background:var(--tabs-bg);margin:4px 0 8px}
   .dateEditor .dayInput {flex:1;min-width:0;background:none;border:none;font:400 16px/22px system-ui;color:inherit}
-  :is(#mobileDays,#agenda).calendarDay .dateEditor button {justify-content:center;width:32px;border-radius:50%;font-size:19px}
+  :is(#mobileDays,#agenda).calendarDay .dateEditor button {justify-content:center;width:32px;border-radius:9px;font-size:19px}
   :is(#mobileDays,#agenda).calendarDay .dateEditor .daySave {background:var(--tab-active-text);color:var(--tab-active-bg)}
   :is(#mobileDays,#agenda).calendarDay .dayError {width:100%;padding-bottom:4px}
   :is(#mobileDays,#agenda).calendarDay:has(.dayInput) .dateHint {display:none}
@@ -2646,7 +2646,30 @@ body.planner-split > [data-planner-root][data-writing]{inset:0;width:100%;z-inde
   body.planner-view:has(#dayNavigation)>header{display:none!important}
   body.planner-view:has(#dayNavigation)>[data-planner-root]{top:0;bottom:var(--bottom-nav)}
   body.planner-view:has(#dayNavigation)>[data-planner-root]:is([data-writing],[data-event]){bottom:0}
+  body.planner-view:has(> [data-planner-root][data-daily]) > #dayNavigation{display:none}
+  body.planner-view:has(#dayNavigation)>[data-planner-root][data-daily]{bottom:0}
   body:has(#dayNavigation) #mobileDays{padding-bottom:calc(var(--bottom-nav) + 16px)}
   body:has(#dayNavigation) #mobileQuick{bottom:calc(var(--bottom-nav) + 12px)}
   body:has(#dayNavigation) header nav #planner{display:none}
+}
+
+/* One floating workspace. Keep the calendar's last column reachable. */
+@media (min-width:701px) {
+  .planner-split {
+    --panel-gap:12px;
+    --panel-radius:20px;
+    --today-width:0px;
+  }
+  .planner-split > [data-planner-root]:not([data-event],[data-writing]) {
+    top:calc(var(--toolbar) + var(--panel-gap));
+    right:calc(var(--panel-gap) + var(--today-width));
+    bottom:var(--panel-gap);
+    border:0;
+  }
+  .planner-split:has(> [data-planner-root]:not([data-event],[data-writing])) > :is(#scroll,#modes,#nextPlans,#notice,#draft) {
+    margin-right:calc(var(--planner-width) + var(--today-width) + 2 * var(--panel-gap));
+  }
+}
+@media (min-width:1100px) {
+  .planner-split:has(> [data-planner-root][data-project]) {--today-width:var(--planner-width)}
 }

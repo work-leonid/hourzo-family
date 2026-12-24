@@ -1,3 +1,4 @@
+import { taskPhotos } from "../../packages/private/task-photos.js";
 import { resumeCalendar } from "./offline-calendar.js";
 import { offlinePlanner } from "./offline-planner.js";
 import { offlineEnabled, forgetOffline } from "./offline.js";
@@ -23,10 +24,17 @@ function database() {
     req.onerror = () => reject(req.error);
   });
 }
-async function localDevice(family, uid) {
+async function localDevice(family, uid, existingOnly = false) {
   const db = await database();
   try {
     const key = family + "/" + uid;
+    const existing = await new Promise((resolve, reject) => {
+      const req = db.transaction("keys").objectStore("keys").get(key);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    if (existing || existingOnly) return existing;
+    // Check again inside the write transaction in case another tab paired.
     const candidate = await makeDevice(
       family,
       uid,
@@ -59,9 +67,24 @@ export async function restoreOffline(identity) {
   f.name=doc.name;
   return {...data,session:await trusted(f,data.me,doc)};
 }
-export async function trusted(f, me, initialDocument = undefined) {
+// Only warm an already paired browser for the authenticated family. Both
+// envelopes still require independent server authorization and verification.
+export async function warmSession(f, me) {
+  const device = await localDevice(f.id, me.id, true);
+  if (!device) return;
+  // A local revision is just a hint. load() must still see a successful
+  // authenticated read before the document is handed to the UI.
+  const snapshot = offlineEnabled(device) ? await archive(device).latest().catch(()=>undefined) : undefined;
+  const session = await trusted(f, me, snapshot, device);
+  const document = session.load();
+  document.catch(() => {});
+  const planner = f.role !== "viewer"
+    ? session.wishes.loadWithDocument(document).catch(() => null) : null;
+  return {session, document, planner};
+}
+export async function trusted(f, me, initialDocument = undefined, existing = undefined) {
   const base = "/api/families/" + f.id + "/";
-  const device = await localDevice(f.id, me.id);
+  const device = existing ?? await localDevice(f.id, me.id);
   const cache = archive(device);
   const session = privateSession(
     base,
@@ -113,7 +136,8 @@ export async function trusted(f, me, initialDocument = undefined) {
     return saveDevice(recovery);
   }
   const file = (source) => loadDevice(source, f.id, me.id, "recovery");
-  const wishes = wishStore(session, f.role === "viewer", me.name);
+  const photos = taskPhotos(session.call, cache.photo, () => offlineEnabled(device));
+  const wishes = wishStore(session, f.role === "viewer", me.name, photos);
   const resume = navigator.locks && offlinePlanner(wishes, session, cache, f.role === "viewer", () => offlineEnabled(device),
       (state, useServer) => window.dispatchEvent(new CustomEvent("hourzo-planner-sync",{detail:{state,useServer}})));
   async function restore(source) {

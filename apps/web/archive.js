@@ -99,5 +99,8 @@ export function archive(device) {
     if (!copy) throw Error("Missing calendar snapshot");
     return unseal(copy.packet, device);
   }
-  return { save, snapshots, draft, latest, queuedYears };
+  function photo(id, data) {
+    return access("photo/" + id, data === undefined ? undefined : () => data);
+  }
+  return { save, snapshots, draft, latest, queuedYears, photo };
 }

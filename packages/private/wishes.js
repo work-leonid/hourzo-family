@@ -13,6 +13,7 @@ export function wishStore(
   session,
   viewer = false,
   actor = session.device.info.uid,
+  photos,
 ) {
   const { device } = session;
   const uid = device.info.uid;
@@ -66,7 +67,10 @@ export function wishStore(
     return doc && planner ? { doc, mine: planner } : null;
   }
   async function load() {
-    const [doc, packet] = await Promise.all([session.load(), read()]);
+    return loadWithDocument(session.load());
+  }
+  async function loadWithDocument(documentPromise) {
+    const [doc, packet] = await Promise.all([documentPromise, read()]);
     const locked =
       !!packet && !packet.devices.some((d) => d.id === device.info.id);
     const mine = locked ? workspace() : await open(packet);
@@ -85,8 +89,8 @@ export function wishStore(
       shared: wishes(family),
     };
   }
-  async function syncDevices() {
-    const state = await load();
+  async function syncDevices(initial) {
+    const state = initial ?? await load();
     const { doc, packet, mine, locked } = state;
     if (viewer || !packet || locked) return state;
     const recovery = ownRecovery(doc);
@@ -244,8 +248,41 @@ export function wishStore(
       throw Error("Unsupported planner");
     const updated = { ...mine, planner: next };
     const sealed = await wrap(doc, packet, updated);
-    await write(sealed);
+    const changes = await photos?.prepare(previous,next);
+    if (changes && (changes.added.length || changes.removed.length)) {
+      await session.call({op:"saveWishes",personal:sealed,photos:changes});
+      photos.committed(changes);
+    } else await write(sealed);
     rememberPlanner(sealed, updated);
+  }
+  // Share only an explicit assignment snapshot. Never spread a personal task
+  // into the family envelope (notes, amounts and project links stay private).
+  async function assignTask(id, before, change) {
+    if (viewer) throw Error("Read only");
+    const doc = await session.load();
+    const assignments = [...(doc.assignments || [])];
+    const at = assignments.findIndex(a => a.id === id);
+    const prior = assignments[at];
+    if (!id || JSON.stringify(prior) !== JSON.stringify(before)) throw conflict();
+    if (prior && prior.to === uid && prior.from !== uid) {
+      if (typeof change?.done !== "boolean") throw conflict();
+      assignments[at] = {...prior, done: change.done};
+    } else {
+      if (prior && prior.from !== uid) throw conflict();
+      if (!change && prior) assignments.splice(at,1);
+      else {
+        const { to, title, slot, time } = change;
+        if (to === uid || !doc.devices.some(d=>d.uid===to && ["browser","phone"].includes(d.kind)) ||
+            !title.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(slot) ||
+            (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))) throw conflict();
+        const next = {id, from:uid, to, title, slot, time:time || "", done:false};
+        if (prior) assignments[at] = next;
+        else assignments.push(next);
+      }
+    }
+    const next = {...doc, assignments, revision:doc.revision+1};
+    await session.store("save",next);
+    return next;
   }
   async function addFamilyEvent(year, plan) {
     if (viewer) throw Error("Read only");
@@ -277,5 +314,5 @@ export function wishStore(
     await session.store("save", next);
     return next;
   }
-  return { load, cachedPlanner, change, respond, syncDevices, recover, replaceRecovery, savePlanner, addFamilyEvent, editFamilyEvent };
+  return { photos, load, assignTask, current:session.current, loadWithDocument, cachedPlanner, change, respond, syncDevices, recover, replaceRecovery, savePlanner, addFamilyEvent, editFamilyEvent };
 }

@@ -141,7 +141,7 @@ export async function workspaceNav({
     for (const [section, name, path] of [
       ["calendar", t("Calendar","Календарь"), "M4 5h16v16H4zM4 10h16M8 3v4m8-4v4M8 14h.5M12 14h.5M16 14h.5M8 17.5h.5M12 17.5h.5"],
       ["stream", t("Today","Сегодня"), "M4 5h16v16H4zM4 10h16M8 3v4m8-4v4M8 14h3v3H8z"],
-      ["tasks", t("Tasks","Задачи"), "M3 6l2 2 4-5M12 6h9M3 16l2 2 4-5M12 16h9"],
+      ["projects", t("Projects","Проекты"), "M2 7q0-3 3-3h4l3 3h7q3 0 3 3v7q0 3-3 3H5q-3 0-3-3ZM2 10h20"],
     ]) {
       const item = document.createElement("button");
       item.dataset.section = section;
@@ -241,7 +241,9 @@ export async function workspaceNav({
         await globalThis.planimo.calendarTasksSaved?.();
         // A second click may arrive while the planner is loading.
         const date = (requestedSelection || selection)?.date;
-        leave = await openPlanner(store, lang, { onExit, date, updateTasks, sectionChanged });
+        const initial = startOnDay ? initialPlanner : null;
+        initialPlanner = null;
+        leave = await openPlanner(store, lang, { onExit, date, updateTasks, sectionChanged, initial, uid, members });
         selection = requestedSelection || selection;
         fromCalendar = !!selection;
         if (selection) showSelection(selection, date);
@@ -299,8 +301,11 @@ export async function workspaceNav({
   });
   window.dispatchEvent(new Event("hourzo-day-ready"));
   if (planner && initialPlanner && !initialPlanner.locked) updateTasks(initialPlanner.mine.planner);
+  // A pending/offline draft has only a planner, not a complete personal
+  // workspace. Never use it for device roster synchronization.
+  const verified = initialPlanner?.mine?.version === 1 ? initialPlanner : null;
   board.then(async (module) => {
-    const initial = await module.prepareWishes(store);
+    const initial = await module.prepareWishes(store, verified);
     if (planner && !plannerLoaded && initial && !initial.locked)
       updateTasks(initial.mine.planner);
   });

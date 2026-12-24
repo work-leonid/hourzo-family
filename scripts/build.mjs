@@ -87,6 +87,7 @@ await build({
   }],
   entryPoints: ["apps/web/entry.js"],
   outfile: "dist/app.js",
+  minify: true,
   bundle: true,
   format: "esm",
 });

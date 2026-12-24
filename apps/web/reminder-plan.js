@@ -18,6 +18,7 @@ function instant(date, time, zone) {
 // independent of titles, people, notes, links, and stable record identifiers.
 export function reminderPlan({
   doc,
+  uid,
   items = [],
   now = Date.now(),
   zone = deviceCity(),
@@ -129,6 +130,13 @@ export function reminderPlan({
     summary(task.slot).tasks++;
     remind(instant(task.slot, task.time, zone), "task", task);
   }
+  // A shared reminder is projected only on its recipient's device. Respect
+  // the same quiet hours and delivery rules as other timed items.
+  if (uid) for (const item of doc.assignments || []) {
+    if (item.to !== uid || item.done || item.slot < first || item.slot > end) continue;
+    summary(item.slot).tasks++;
+    if (item.time) remind(instant(item.slot,item.time,zone),"assignment",{id:item.id,name:item.title});
+  }
   // A timed event in another city can fall on a different local day or year.
   let year, events;
   for (
@@ -222,9 +230,9 @@ export function reminderText(entries, lang) {
     const when = lead
       ? t("Через ", "In ") + lead + t(" мин", " min")
       : t("Сейчас", "Now");
-    const name = type === "task" ? t("задача", "task") : t("событие", "event");
+    const name = type === "assignment" ? t("поручение","assignment") : type === "task" ? t("задача", "task") : t("событие", "event");
     const plural =
-      type === "task" ? t("задач", "tasks") : t("событий", "events");
+      type === "assignment" ? t("поручений","assignments") : type === "task" ? t("задач", "tasks") : t("событий", "events");
     lines.push(when + " · " + (count === 1 ? name : plural + " " + count));
   }
   return lines.join("\n");

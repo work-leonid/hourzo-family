@@ -65,6 +65,7 @@ export class PrivateStore {
     sql.exec(
       "CREATE TABLE IF NOT EXISTS personal_wishes (uid TEXT PRIMARY KEY, revision INTEGER NOT NULL, data TEXT NOT NULL)",
     );
+    sql.exec("CREATE TABLE IF NOT EXISTS task_photos (uid TEXT, id TEXT, data TEXT NOT NULL, staged INTEGER, PRIMARY KEY(uid,id))");
     sql.exec(
       "CREATE TABLE IF NOT EXISTS locked (part INTEGER PRIMARY KEY, data TEXT NOT NULL)",
     );
@@ -111,6 +112,9 @@ export class PrivateStore {
       target: string;
       known: number;
       personal?: Packet;
+      id?: string;
+      data?: string;
+      photos?: {added:string[]; removed:string[]};
       qr?: string;
     },
     revision: number,
@@ -204,6 +208,25 @@ export class PrivateStore {
     if (op === "read")
       return body.known === revision ? json({ unchanged: true }) : json(old);
     if (a.cli && op !== "save") return denied();
+    if (op === "readTaskPhoto" || op === "putTaskPhoto") {
+      const {id,data} = body;
+      if (!["browser","phone"].includes(self.kind) || !id || !valid(id)) return denied();
+      const row = this.sql.exec("SELECT data FROM personal_wishes WHERE uid=?",a.uid).toArray()[0];
+      if (row && !(JSON.parse(String(row.data)) as Packet).devices.some(d=>d.id===self.id)) return denied();
+      if (op === "readTaskPhoto") {
+        const photo = this.sql.exec("SELECT data FROM task_photos WHERE uid=? AND id=?",a.uid,id).toArray()[0];
+        return photo ? json(photo.data) : denied(404);
+      }
+      if (!a.write) return denied();
+      if (typeof data !== "string" || data.length > 600000 || data.length < 100 ||
+          !/^[A-Za-z0-9_.-]+$/.test(data) || hash(data) !== id) return denied(400);
+      // Uncommitted uploads may be retried after an interrupted batch.
+      this.sql.exec("DELETE FROM task_photos WHERE uid=? AND staged<?",a.uid,Date.now()-7*86400000);
+      if (this.sql.exec("SELECT 1 FROM task_photos WHERE uid=? AND id=?",a.uid,id).toArray().length) return json({});
+      if (Number(this.sql.exec("SELECT count(*) AS n FROM task_photos WHERE uid=?",a.uid).one().n)>=500) return denied(413);
+      this.sql.exec("INSERT INTO task_photos VALUES(?,?,?,?)",a.uid,id,data,Date.now());
+      return json({});
+    }
     // Scope by authenticated user, never a caller-supplied target. Visibility
     // changes write both envelopes in the surrounding DO transaction.
     if (op === "readWishes" || op === "saveWishes" || body.personal !== undefined) {
@@ -222,6 +245,14 @@ export class PrivateStore {
           personal.revision !== Number(row?.revision ?? 0) + 1) return denied(409);
       if (JSON.stringify(personal).length > 512000) return denied(413);
       if (op === "saveWishes") {
+        if (body.photos) {
+          const {added,removed} = body.photos;
+          if (![added,removed].every(list => Array.isArray(list) && list.length<=500 && list.every(valid))) return denied(400);
+          const available = new Set(this.sql.exec("SELECT id FROM task_photos WHERE uid=?",a.uid).toArray().map(r=>r.id));
+          if (added.some(id=>!available.has(id) || removed.includes(id))) return denied(409);
+          for (const id of added) this.sql.exec("UPDATE task_photos SET staged=NULL WHERE uid=? AND id=?",a.uid,id);
+          for (const id of removed) this.sql.exec("DELETE FROM task_photos WHERE uid=? AND id=?",a.uid,id);
+        }
         this.saveWishes(a.uid, personal);
         return json({revision:personal.revision});
       }
