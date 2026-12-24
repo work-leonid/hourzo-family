@@ -58,8 +58,23 @@ export function pushClient(session, lang) {
   async function update(subscription, prefs, previous, required) {
     const state = await session.wishes.load();
     if (state.locked) throw Error("Locked");
-    const plan = scheduleAlerts(device, prefs, {...state, uid: session.device.info.uid}, previous, lang);
+    const plan = scheduleAlerts(
+      device,
+      prefs,
+      { ...state, uid: session.device.info.uid },
+      previous,
+      lang,
+    );
     const { ticks } = plan;
+    const watches = (state.doc.assignments || [])
+      .filter(
+        (a) =>
+          a.from === session.device.info.uid &&
+          !a.done &&
+          /^[a-f0-9]{32}$/.test(a.signal),
+      )
+      .slice(0, 128);
+    plan.signals = watches.map((a) => ({ token: a.signal, id: a.id }));
     if (
       required &&
       !ticks.some(
@@ -78,6 +93,7 @@ export function pushClient(session, lang) {
     await session.call({
       op: "pushSchedule",
       subscription: subscription.toJSON(),
+      watches: watches.map((a) => ({ sender: a.to, token: a.signal })),
       ticks: ticks.map(({ at, token }) => ({ at, token })),
     });
     try {
@@ -89,7 +105,7 @@ export function pushClient(session, lang) {
   }
   // Task actions must see unsynced changes, just like the planner and digest.
   const plannerState = async () => ({
-    ...await (session.wishes.loadPlanner || session.wishes.load)(),
+    ...(await (session.wishes.loadPlanner || session.wishes.load)()),
     uid: session.device.info.uid,
   });
   async function brief() {
@@ -110,7 +126,10 @@ export function pushClient(session, lang) {
     const next = moveRemaining(state, plan?.prefs, tasks, today, evening);
     await session.wishes.savePlanner(state.mine.planner, next);
     showChanges(next);
-    return dailyBrief({ doc: state.doc, mine: { planner: next } }, plan?.prefs);
+    return dailyBrief(
+      { uid: state.uid, doc: state.doc, mine: { planner: next } },
+      plan?.prefs,
+    );
   }
   async function inspect(token) {
     const plan = await read();
@@ -146,7 +165,7 @@ export function pushClient(session, lang) {
       refresh();
       return {
         brief: dailyBrief(
-          { doc: state.doc, mine: { planner: next } },
+          { uid: state.uid, doc: state.doc, mine: { planner: next } },
           plan.prefs,
         ),
       };

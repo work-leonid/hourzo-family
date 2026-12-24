@@ -59,11 +59,15 @@ export function taskGallery(
   picker.type = "file";
   picker.multiple = true;
   picker.accept =
-    "image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif,image/gif";
+    "image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.pptx,.zip";
   const attach = button(head, t("Добавить фото", "Add photos"), () =>
     picker.click(),
   );
   glyph(attach, "photo");
+  if(photos.createFile) {
+    const file=button(head,t("Файл","File"),()=>picker.click());
+    glyph(file,"book");
+  }
   const count = add(head, "span");
   let favorites = false,
     busy = false;
@@ -81,7 +85,37 @@ export function taskGallery(
   const feedback = add(panel, "div", null, "photoStatus");
   grid.before(feedback);
   feedback.setAttribute("role", "status");
+  const filesList=add(panel,"div",null,"taskFiles");
   const images = new Map();
+  function documents(){
+    filesList.replaceChildren();
+    for(const file of task.files||[]){
+      const line=add(filesList,"div");
+      const open=button(line,file.name,async()=>{
+        open.disabled=true;
+        try {
+          const blob=await photos.readFile(file);
+          const link=add(line,"a",t("Открыть","Open"));
+          link.href=URL.createObjectURL(blob);
+          if(blob.type==="application/pdf"){
+            link.target="_blank";
+            link.rel="noopener noreferrer";
+          } else link.download=file.name;
+          link.click();
+          setTimeout(()=>{URL.revokeObjectURL(link.href);link.remove()},60000);
+        } catch {feedback.textContent=t("Файл недоступен","File unavailable")}
+        finally {open.disabled=false}
+      });
+      glyph(open,"book");
+      roundAction(line,"trash",t("Удалить файл","Remove file"),()=>{
+        if(!confirm(t("Удалить файл?","Remove file?")))return;
+        task.files=task.files.filter(f=>f!==file);
+        documents();
+        changed();
+      });
+    }
+  }
+  documents();
   const all = () => task.photos || [];
   const visible = () => all().filter((p) => !favorites || p.favorite);
   function progress() {
@@ -162,6 +196,14 @@ export function taskGallery(
         feedback.textContent =
           t("Добавляю", "Adding") + " " + (i + 1) + "/" + files.length;
         try {
+          if(!file.type.startsWith("image/") && /\.(pdf|docx?|xlsx?|txt|csv|pptx|zip)$/i.test(file.name)){
+            const attachment=await photos.createFile(file);
+            if(!sheet.isConnected)break;
+            (task.files??=[]).push(attachment);
+            documents();
+            changed();
+            continue;
+          }
           const photo = await photos.create(await jpeg(file));
           if (!sheet.isConnected) break;
           (task.photos ??= []).push(photo);
@@ -179,11 +221,11 @@ export function taskGallery(
             "Could not save. Retry saving.",
           )
         : failed
-          ? t("Не добавлено фото: ", "Photos skipped: ") +
+          ? t("Пропущено файлов: ", "Files skipped: ") +
             failed +
             t(
-              ". Проверьте формат и свободное место.",
-              ". Check format and storage.",
+              ". Проверьте формат, размер (до 10 МБ для документов) и свободное место.",
+              ". Check format, size (10 MB per document) and storage.",
             )
           : "";
     } finally {
@@ -438,6 +480,10 @@ export const galleryStyles = `
 .planner .photoStage .nextWeek.roundAction{left:auto;right:9px}
 .planner .photoStage .photoRetry{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-size:14px}
 .photoFields{display:grid;grid-template-columns:1fr 1fr 1.35fr;gap:10px;margin-top:14px;align-items:end}
+.taskFiles>div{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.taskFiles button:first-child{display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere;text-align:left;color:var(--accent);padding:8px 0}
+.taskFiles button.trash{flex:none;padding:8px}
+.galleryHead{flex-wrap:wrap}
 .photoFields label{color:var(--muted);font:450 13px/18px var(--ui)}
 .photoFields label:last-of-type:has(+a[hidden]){grid-column:1/-1}
 .photoFields label:last-of-type{grid-column:1/3}

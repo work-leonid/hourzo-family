@@ -1,3 +1,4 @@
+import { rollRoutines } from "./routines.js";
 import { pendingForDay } from "./planner-period.js";
 import { day, iso } from "../../shared/dates.js";
 import { reminderPlan, reminderText } from "./reminder-plan.js";
@@ -49,6 +50,7 @@ export function actionTarget(plan, key, index, state, now = Date.now()) {
 
 export function editReminder(planner, ref, action) {
   const next = structuredClone(planner);
+  if (next) rollRoutines(next.items, todayOnDevice());
   const item = next?.items.find((i) => i.id === ref.id && i.type === "task");
   if (
     ref.type !== "task" ||
@@ -60,7 +62,7 @@ export function editReminder(planner, ref, action) {
   )
     throw stale();
   if (action === "done") {
-    if (waitingFor(next,item)) throw stale();
+    if (waitingFor(next, item)) throw stale();
     return setTaskDone(next, item, true);
   }
   if (action !== "tomorrow") throw stale();
@@ -152,7 +154,19 @@ export function dailyBrief(state, prefs = {}, now = new Date()) {
   const shift = (date, n) => iso(2000, day(2000, date) + n);
   const tomorrow = shift(today, 1);
   const planner = state.mine.planner || {};
-  const tasks = (planner.items || []).filter((i) => i.type === "task");
+  const tasks = structuredClone(
+    (planner.items || []).filter((i) => i.type === "task"),
+  );
+  rollRoutines(tasks, today);
+  const delegated = new Set(
+    (state.doc.assignments || [])
+      .filter((a) => a.from === state.uid && !a.done)
+      .map((a) => a.id),
+  );
+  const blocked = tasks.filter(
+    (i) => !i.done && (delegated.has(i.id) || waitingFor({ items: tasks }, i)),
+  );
+
   const events = [];
   reminderPlan({
     doc: state.doc,
@@ -163,8 +177,14 @@ export function dailyBrief(state, prefs = {}, now = new Date()) {
     collectDay: (item) => events.push(item),
   });
   const byTime = (a, b) => (a.time || "24:00").localeCompare(b.time || "24:00");
-  const open = tasks.filter((i) => !i.done);
+  const open = tasks.filter((i) => !i.done && !blocked.includes(i));
   const todayTasks = open.filter((i) => i.slot === today).sort(byTime);
+  const upcoming = [
+    ...events.filter((e) => e.date === today && !e.tentative),
+    ...todayTasks,
+  ]
+    .filter((i) => i.time && new Date(today + "T" + i.time) > now)
+    .sort(byTime)[0];
   const remaining = [
     ...pendingForDay(open, today, shift),
     ...todayTasks,
@@ -178,8 +198,13 @@ export function dailyBrief(state, prefs = {}, now = new Date()) {
   return {
     today,
     tomorrow,
+    blocked,
+    nextTime: upcoming?.time,
+    gapMinutes: upcoming
+      ? Math.floor((new Date(today + "T" + upcoming.time) - now) / 60000)
+      : null,
     done,
-    remaining,
+    remaining: remaining.filter((i) => !i.routine),
     todayTasks,
     tomorrowTasks: open.filter((i) => i.slot === tomorrow).sort(byTime),
     due: open

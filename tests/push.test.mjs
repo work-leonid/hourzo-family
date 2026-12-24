@@ -175,3 +175,32 @@ test("two members have independent schedules and disabling one preserves the oth
   assert.deepEqual(deliveries, [subscription.endpoint]);
   assert.equal(storage.next, null);
 });
+
+test("assignment completion only wakes the sender once for the intended family member", async (t) => {
+  const { queue, body } = await setup(t);
+  const token = ticks[0].token;
+  const signal = { op: "pushSignal", token };
+  await queue.configure(id, {
+    ...body,
+    ticks: [],
+    watches: [{ sender: "actor", token }],
+  });
+  let count = 0;
+  const fire = () =>
+    queue.fire(
+      () => true,
+      async () => {
+        count++;
+        return new Response(null, { status: 201 });
+      },
+    );
+  await queue.configure({ ...id, uid: "other" }, signal);
+  await queue.configure({ ...id, uid: "actor", fid: "other" }, signal);
+  await fire();
+  assert.equal(count, 0);
+  for (let i = 0; i < 2; i++) {
+    await queue.configure({ ...id, uid: "actor" }, signal);
+    await fire();
+    assert.equal(count, 1);
+  }
+});

@@ -35,6 +35,7 @@ test("assignments share only selected fields, enforce ownership and schedule onl
     wishStore(
       {
         device: { info: { uid } },
+        call:async ()=>({}),
         load: async () => doc,
         store: async (op, next) => {
           doc = next;
@@ -56,7 +57,9 @@ test("assignments share only selected fields, enforce ownership and schedule onl
   await assert.rejects(store("from", true).assignTask("a", undefined, input));
   await sender.assignTask("a", undefined, input);
   const [assignment] = doc.assignments;
+  assert.match(assignment.signal,/^[a-f0-9]{32}$/);
   assert.deepEqual(assignment, {
+    signal:assignment.signal,
     id: "a",
     title: "Print",
     slot: input.slot,

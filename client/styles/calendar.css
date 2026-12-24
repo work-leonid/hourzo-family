@@ -2616,6 +2616,10 @@ body.planner-split > [data-planner-root][data-writing]{inset:0;width:100%;z-inde
 .dayBrief small{color:light-dark(#53635b,#bdcac3);font-size:13px}
 .dayBrief strong{font-weight:560}
 .briefLead,.briefGroup{display:grid;gap:7px;padding:12px 0}
+.briefLead .briefStats{font-size:13px;color:light-dark(#53635b,#bdcac3)}
+.briefLead .briefPick{font-weight:550}
+.briefLead summary{cursor:pointer;padding:7px 0}
+.briefLead details small{display:block;margin-bottom:8px}
 .briefLead>strong{font-size:20px}
 .briefLead small:first-letter{text-transform:uppercase}
 .briefGroup{border-top:1px solid color-mix(in srgb,currentColor 10%,transparent)}

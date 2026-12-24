@@ -165,6 +165,49 @@ export async function showBrief(body, client, t, launch, openDay) {
       "strong",
     );
     if (focus) el(headline, "", focus);
+    const blocked = data.blocked || [];
+    const candidates = (evening ? remaining : todayTasks)
+      .filter(
+        (i) =>
+          !i.time &&
+          !i.routine &&
+          (evening ||
+            data.gapMinutes == null ||
+            !i.minutes ||
+            i.minutes <= data.gapMinutes),
+      )
+      .sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"))
+      .slice(0, 8);
+    const stats = el(headline, "briefStats");
+    stats.textContent = [
+      t("Events", "Событий") + " · " + todayEvents.length,
+      t("Open today", "На сегодня") + " · " + todayTasks.length,
+      blocked.length ? t("Waiting", "Жду") + " · " + blocked.length : "",
+    ]
+      .filter(Boolean)
+      .join("   /   ");
+    if (!evening && data.nextTime)
+      el(
+        headline,
+        "",
+        t("Next at ", "Следующее в ") +
+          data.nextTime +
+          " · " +
+          data.gapMinutes +
+          t(" min left", " мин до начала"),
+        "small",
+      );
+    if (candidates.length) {
+      const pick = el(headline, "briefPick");
+      const recommend = (i) =>
+        (pick.textContent =
+          (evening
+            ? t("Consider for tomorrow", "На завтра")
+            : t("Start with", "С чего начать")) +
+          " · " +
+          candidates[i].title);
+      recommend(0);
+    }
     function metadata(parent, item) {
       if (item.due && item.due <= tomorrow)
         el(parent, "", t("Due ", "Срок · ") + dateText(item.due), "small");
@@ -195,6 +238,9 @@ export async function showBrief(body, client, t, launch, openDay) {
         (item) => item.time || t("No time", "Без времени"),
       );
     }
+    list(t("Waiting", "Жду"), blocked, (item) =>
+      item.slot?.match(/^\d{4}-/) ? dateText(item.slot) : "",
+    );
     if (!evening) agenda(t("Schedule", "Расписание"), todayEvents, todayTasks);
     const left = evening
       ? remaining

@@ -1,7 +1,7 @@
 import { CompactEncrypt, compactDecrypt, base64url } from "jose";
 
 // The key travels only inside the personal planner envelope. The server and
-// the device cache hold the same opaque, immutable JPEG ciphertext.
+// the device cache hold the same opaque, immutable attachment ciphertext.
 const digest = async (text) =>
   base64url.encode(
     new Uint8Array(
@@ -11,7 +11,12 @@ const digest = async (text) =>
 const ids = (planner) =>
   new Set(
     (planner?.items || []).flatMap((item) =>
-      (item.photos || []).map((photo) => photo.id),
+      [item, ...(item.entries || [])]
+        .flatMap((owner) => [
+          ...(owner.photos || []),
+          ...(owner.files || []).flatMap((file) => file.parts),
+        ])
+        .map((part) => part.id),
     ),
   );
 
@@ -53,7 +58,7 @@ export function taskPhotos(call, cache, enabled) {
     ready.add(id);
     return { id, key: base64url.encode(key) };
   }
-  async function read(photo) {
+  async function bytes(photo) {
     const { data, cached } = await get(photo.id);
     const { plaintext } = await compactDecrypt(
       data,
@@ -63,6 +68,32 @@ export function taskPhotos(call, cache, enabled) {
         contentEncryptionAlgorithms: ["A256GCM"],
       },
     );
+    return { plaintext, cached };
+  }
+  async function createFile(file) {
+    if (!file.size || file.size > 10000000) throw Error("File limit");
+    const parts = [];
+    for (let i = 0; i < file.size; i += 400000)
+      parts.push(
+        await create(
+          new Uint8Array(await file.slice(i, i + 400000).arrayBuffer()),
+        ),
+      );
+    return { name: file.name, size: file.size, parts };
+  }
+  async function readFile(file) {
+    const chunks = [];
+    for (const part of file.parts) chunks.push((await bytes(part)).plaintext);
+    const blob = new Blob(chunks, {
+      type: /\.pdf$/i.test(file.name)
+        ? "application/pdf"
+        : "application/octet-stream",
+    });
+    if (blob.size !== file.size) throw Error("Incomplete attachment");
+    return blob;
+  }
+  async function read(photo) {
+    const { plaintext, cached } = await bytes(photo);
     return {
       src:
         "data:image/jpeg;base64," +
@@ -115,5 +146,14 @@ export function taskPhotos(call, cache, enabled) {
       warming = false;
     }
   }
-  return { create, read, prepare, committed, warm, enabled };
+  return {
+    create,
+    read,
+    createFile,
+    readFile,
+    prepare,
+    committed,
+    warm,
+    enabled,
+  };
 }

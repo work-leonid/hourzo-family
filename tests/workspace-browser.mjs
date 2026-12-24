@@ -234,6 +234,7 @@ try {
       await card.waitFor();
       assert.equal(await card.getByTitle("Изменить или перенести").count(), 0);
       await card.locator(".feedTask").first().click({ button: "right" });
+      await shell.locator(".taskMenu").getByText("Ещё", {exact:true}).click();
       await shell.getByRole("button", { name: "Сумма", exact: true }).click();
       const editor = shell.locator(".propertyPanel");
       const mark = editor.locator(".currencySymbol span");

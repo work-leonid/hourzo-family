@@ -1,3 +1,4 @@
+import { routineDates } from "./routines.js";
 import { convertTime, deviceCity } from "../../shared/clock.js";
 import { day, iso } from "../../shared/dates.js";
 import { schoolPeriod } from "../../shared/events.js";
@@ -120,23 +121,34 @@ export function reminderPlan({
   }
   const until = instant(end, "00:00", zone) ?? instant(end, "01:00", zone);
   const tasks = items.filter((item) => item.type === "task" && !item.done);
-  for (const task of tasks) {
-    if (
-      !/^\d{4}-\d{2}-\d{2}$/.test(task.slot) ||
-      task.slot < first ||
-      task.slot > shift(end, 1)
-    )
-      continue;
-    summary(task.slot).tasks++;
-    remind(instant(task.slot, task.time, zone), "task", task);
-  }
+  for (const source of tasks)
+    for (const slot of routineDates(source, first, shift(end, 1))) {
+      const task = slot === source.slot ? source : { ...source, slot };
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(task.slot) ||
+        task.slot < first ||
+        task.slot > shift(end, 1)
+      )
+        continue;
+      summary(task.slot).tasks++;
+      for (const time of new Set(
+        [task.time, ...(task.alertTimes || [])].filter(Boolean),
+      ))
+        remind(instant(task.slot, time, zone), "task", task);
+    }
   // A shared reminder is projected only on its recipient's device. Respect
   // the same quiet hours and delivery rules as other timed items.
-  if (uid) for (const item of doc.assignments || []) {
-    if (item.to !== uid || item.done || item.slot < first || item.slot > end) continue;
-    summary(item.slot).tasks++;
-    if (item.time) remind(instant(item.slot,item.time,zone),"assignment",{id:item.id,name:item.title});
-  }
+  if (uid)
+    for (const item of doc.assignments || []) {
+      if (item.to !== uid || item.done || item.slot < first || item.slot > end)
+        continue;
+      summary(item.slot).tasks++;
+      if (item.time)
+        remind(instant(item.slot, item.time, zone), "assignment", {
+          id: item.id,
+          name: item.title,
+        });
+    }
   // A timed event in another city can fall on a different local day or year.
   let year, events;
   for (
@@ -230,9 +242,18 @@ export function reminderText(entries, lang) {
     const when = lead
       ? t("Через ", "In ") + lead + t(" мин", " min")
       : t("Сейчас", "Now");
-    const name = type === "assignment" ? t("поручение","assignment") : type === "task" ? t("задача", "task") : t("событие", "event");
+    const name =
+      type === "assignment"
+        ? t("поручение", "assignment")
+        : type === "task"
+          ? t("задача", "task")
+          : t("событие", "event");
     const plural =
-      type === "assignment" ? t("поручений","assignments") : type === "task" ? t("задач", "tasks") : t("событий", "events");
+      type === "assignment"
+        ? t("поручений", "assignments")
+        : type === "task"
+          ? t("задач", "tasks")
+          : t("событий", "events");
     lines.push(when + " · " + (count === 1 ? name : plural + " " + count));
   }
   return lines.join("\n");

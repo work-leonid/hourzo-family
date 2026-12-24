@@ -1,3 +1,4 @@
+import { TableKit } from "@tiptap/extension-table";
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { TaskList, TaskItem } from "@tiptap/extension-list";
@@ -29,6 +30,7 @@ export function noteEditor(
         underline: false,
         trailingNode: false,
       }),
+      TableKit,
       TaskList,
       TaskItem.configure({
         nested: true,
@@ -94,5 +96,8 @@ export function noteEditor(
     editor.destroy();
   });
   observer.observe(host.getRootNode(), { childList: true, subtree: true });
-  return editor.view.dom;
+  const area=editor.view.dom;
+  area.insertTable=()=>editor.chain().focus().insertTable({rows:3,cols:2,withHeaderRow:true}).run();
+  area.selectionText=()=>editor.state.doc.textBetween(editor.state.selection.from,editor.state.selection.to," ");
+  return area;
 }

@@ -3,6 +3,25 @@ import { readAlerts, recordClick } from "./push-store.js";
 export async function deliverReminder(worker, token, now = Date.now()) {
   if (!/^[a-f0-9]{32}$/.test(token)) return;
   const plan = await readAlerts();
+  if (plan?.signals?.some((s) => s.token === token)) {
+    const time = new Date(now).toTimeString().slice(0, 5);
+    const { start, end } = plan.prefs.quiet || {};
+    if (
+      start &&
+      end &&
+      (start < end
+        ? time >= start && time < end
+        : start > end && (time >= start || time < end))
+    )
+      return;
+    const ru = plan.lang === "ru";
+    await worker.registration.showNotification("Hourzo", {
+      body: ru ? "Поручение выполнено" : "Assignment completed",
+      tag: "hourzo-" + token,
+      data: { signal: token },
+    });
+    return;
+  }
   const tick = [...(plan?.ticks || []), ...(plan?.recent || [])].find(
     (t) => t.token === token,
   );
@@ -39,6 +58,9 @@ export function registerReminders() {
     event.notification.close();
     event.waitUntil(
       (async () => {
+        const signal = event.notification.data?.signal;
+        if (/^[a-f0-9]{32}$/.test(signal))
+          return self.clients.openWindow("/#completed=" + signal);
         const key = event.notification.data?.token;
         if (/^[a-f0-9]{32}$/.test(key)) {
           const nonce = event.action

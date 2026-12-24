@@ -147,7 +147,7 @@ try {
       await view.waitFor({ state: "detached" });
       await sheet.locator(".galleryHead button.star").click();
       assert.equal(await tiles.count(), 11);
-      await sheet.locator(".documentBar button").click();
+      await sheet.locator(".documentBar button.previousWeek").click();
       await shell.locator(".openTask.filled").waitFor();
       assert.deepEqual(errors, []);
       console.log(engine.name(), "gallery OK");

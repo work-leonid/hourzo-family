@@ -32,7 +32,7 @@ const root = document.querySelector<HTMLElement>("#app")!;
 let lang =
   localStorage.lang || (navigator.language.startsWith("ru") ? "ru" : "en");
 const t = (en: string, ru: string) => (lang === "ru" ? ru : en);
-const startOnDay = !location.search && !location.hash;
+const startOnDay = !location.search && (!location.hash || /^#completed=[a-f0-9]{32}$/.test(location.hash));
 const query = new URLSearchParams(location.search);
 const code = location.hash.slice(1);
 if (/^[\da-f-]{72}$/.test(code)) {

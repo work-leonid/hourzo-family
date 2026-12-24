@@ -10,6 +10,7 @@ type Tick = { at: number; token: string };
 type Queue = Identity & {
   subscription: PushSubscription;
   ticks: Tick[];
+  watches?: { token: string; sender: string }[];
   attempts: number;
 };
 type Keys = { publicKey: string; privateKey: string };
@@ -113,13 +114,13 @@ export class PushQueue {
   }
 
   private save(device: string, queue: Queue, retry?: number) {
-    if (!queue.ticks.length)
+    if (!queue.ticks.length && !queue.watches?.length)
       this.sql.exec("DELETE FROM push_queue WHERE device=?", device);
     else
       this.sql.exec(
         "INSERT OR REPLACE INTO push_queue VALUES(?,?,?)",
         device,
-        retry ?? queue.ticks[0].at,
+        retry ?? queue.ticks[0]?.at ?? null,
         this.box.seal("push/" + device, queue),
       );
   }
@@ -127,6 +128,32 @@ export class PushQueue {
   async configure(identity: Identity, body: any) {
     if (!identity.sid || !identity.fid)
       return new Response(null, { status: 403 });
+    if (body.op === "pushSignal") {
+      // A device opts into a one-shot opaque signal from one family member.
+      if (typeof body.token !== "string" || !/^[a-f0-9]{32}$/.test(body.token))
+        return new Response(null, { status: 400 });
+      const now = Date.now();
+      for (const row of this.sql
+        .exec("SELECT device,data FROM push_queue")
+        .toArray()) {
+        const device = String(row.device);
+        const queue: Queue = this.box.open("push/" + device, row.data);
+        if (
+          queue.fid !== identity.fid ||
+          queue.uid === identity.uid ||
+          !queue.watches?.some(
+            (w) => w.token === body.token && w.sender === identity.uid,
+          )
+        )
+          continue;
+        queue.watches = queue.watches.filter((w) => w.token !== body.token);
+        queue.ticks.unshift({ at: now, token: body.token });
+        queue.ticks.sort((a, b) => a.at - b.at);
+        this.save(device, queue);
+      }
+      await this.arm();
+      return Response.json({});
+    }
     if (body.op === "pushKey")
       return Response.json({ publicKey: (await this.keys()).publicKey });
     const device = this.box.tag(identity.device);
@@ -135,6 +162,20 @@ export class PushQueue {
     } else {
       const schedule = parseSchedule(body, Date.now());
       if (!schedule) return new Response(null, { status: 400 });
+      const watches = body.watches ?? [];
+      if (
+        !Array.isArray(watches) ||
+        watches.length > 128 ||
+        watches.some(
+          (w) =>
+            typeof w?.token !== "string" ||
+            !/^[a-f0-9]{32}$/.test(w.token) ||
+            typeof w.sender !== "string" ||
+            !w.sender ||
+            w.sender.length > 128,
+        )
+      )
+        return new Response(null, { status: 400 });
       const { uid, sid, fid } = identity;
       this.save(device, {
         uid,
@@ -142,6 +183,12 @@ export class PushQueue {
         fid,
         device: identity.device,
         ...schedule,
+        watches: watches.map(
+          ({ token, sender }: { token: string; sender: string }) => ({
+            token,
+            sender,
+          }),
+        ),
         attempts: 0,
       });
     }
@@ -207,8 +254,10 @@ export class PushQueue {
         // Back off transient transport and membership lookup failures without logging credentials.
       }
       if (!current()) continue;
-      if (status === 404 || status === 410) queue.ticks.length = 0;
-      else if (
+      if (status === 404 || status === 410) {
+        queue.ticks.length = 0;
+        queue.watches = [];
+      } else if (
         (!status || status === 429 || status >= 500) &&
         queue.attempts < 4
       ) {

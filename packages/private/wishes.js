@@ -275,13 +275,16 @@ export function wishStore(
         if (to === uid || !doc.devices.some(d=>d.uid===to && ["browser","phone"].includes(d.kind)) ||
             !title.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(slot) ||
             (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))) throw conflict();
-        const next = {id, from:uid, to, title, slot, time:time || "", done:false};
+        const next = {id, from:uid, to, title, slot, time:time || "", done:false,
+          signal:crypto.randomUUID().replaceAll("-","")};
         if (prior) assignments[at] = next;
         else assignments.push(next);
       }
     }
     const next = {...doc, assignments, revision:doc.revision+1};
     await session.store("save",next);
+    if(prior?.signal && prior.to===uid && change?.done && !prior.done)
+      await session.call({op:"pushSignal",token:prior.signal}).catch(()=>{});
     return next;
   }
   async function addFamilyEvent(year, plan) {

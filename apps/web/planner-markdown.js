@@ -2,7 +2,7 @@ import MarkdownIt from "markdown-it";
 
 // Read and store plain Markdown only. Never request remote images or allow raw HTML.
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true }).disable(
-  ["image", "table"],
+  ["image"],
 );
 md.validateLink = (href) => /^https?:\/\//i.test(href) && URL.canParse(href);
 md.renderer.rules.link_open = (tokens, index, options, env, renderer) => {

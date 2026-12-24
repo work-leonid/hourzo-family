@@ -120,7 +120,7 @@ export class FamilyCalendar extends DurableObject<Env> {
     if(pathname==="/private"){
       const {auth,body}=await req.json<{auth:Parameters<PrivateStore["handle"]>[0] & {fid:string;sid:string};body:Parameters<PrivateStore["handle"]>[1]}>();
       const res=this.ctx.storage.transactionSync(()=>this.locked.handle(auth,body,db.revision.get().revision));
-      if (res.ok && ["pushKey", "pushSchedule", "pushOff"].includes(body.op))
+      if (res.ok && ["pushSignal","pushKey", "pushSchedule", "pushOff"].includes(body.op))
         return this.push.configure(auth, body);
       if(res.ok && body.packet && ["activate","save","guardian","remove","replace","people","approve"].includes(body.op)) this.notify(body.op==="save"?"changed":"refresh");
       return res;

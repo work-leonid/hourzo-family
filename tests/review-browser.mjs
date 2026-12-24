@@ -96,8 +96,9 @@ try {
         );
         await click(fold, "Перенести · Проверить почту");
         await click(menu, "Другие даты и сроки…");
-        await menu.locator("input[type=date]").fill("2026-12-30");
-        await click(menu, "На выбранную дату");
+        await click(menu, "Другая дата");
+        const picker = root.locator(".flowPanel[open]");
+        await picker.locator('[data-date="2026-12-30"]').click();
         await wait(
           () =>
             JSON.parse(sessionStorage.plannerPreview).items[1].slot ===

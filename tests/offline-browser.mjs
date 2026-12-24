@@ -155,7 +155,7 @@ try {
   console.log("12 encrypted photos and item details available offline");
   await picker.setInputFiles(photo);
   await sheet.getByText("Available offline · 13/13").waitFor();
-  await sheet.locator(".documentBar button:enabled").waitFor();
+  await sheet.locator(".documentBar button.previousWeek:enabled").waitFor();
   assert.deepEqual(await editor.locator("a").evaluateAll(nodes => nodes.map(a => a.href)), links);
   await sheet.getByLabel("Back",{exact:true}).click();
   console.log("12 task links available offline after navigation");

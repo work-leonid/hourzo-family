@@ -132,7 +132,7 @@ try {
         const link = root.locator(".projectLink");
         const titleBox = await root.getByText("Палитра",{exact:true}).boundingBox();
         const tagBox = await link.boundingBox();
-        assert(tagBox.y < titleBox.y && Math.abs(tagBox.x-titleBox.x)<2);
+        assert(tagBox.y >= titleBox.y + titleBox.height - 1 && Math.abs(tagBox.x-titleBox.x)<2);
         await link.click();
         assert.equal(await root.locator(".todayAlongside").isVisible(),!mobile);
         const projectBox = await root.boundingBox();
@@ -179,7 +179,7 @@ try {
         await agenda.locator(".feedTask").filter({hasText:"Шрифты"}).locator("button.moreDots").click();
         await root.locator(".taskMenu").getByText("Поручить задачу").click();
         const sheet = root.locator(".delegation");
-        await sheet.locator("input[type=time]").fill("15:30");
+        await sheet.locator(".assignmentTime input").fill("15:30");
         await sheet.locator(".shareTask").click();
         await sheet.waitFor({state:"detached"});
         await agenda.getByText("Анна · 15:30").click();

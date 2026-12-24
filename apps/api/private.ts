@@ -203,7 +203,8 @@ export class PrivateStore {
       return json({ pending: true });
     }
     if (!self) return denied();
-    if (["pushKey", "pushSchedule", "pushOff"].includes(op))
+    if (op==="pushSignal" && !a.write) return denied();
+    if (["pushSignal","pushKey", "pushSchedule", "pushOff"].includes(op))
       return !a.cli && ["browser", "phone"].includes(self.kind) ? json({}) : denied();
     if (op === "read")
       return body.known === revision ? json({ unchanged: true }) : json(old);

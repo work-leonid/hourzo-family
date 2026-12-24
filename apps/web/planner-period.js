@@ -1,3 +1,4 @@
+import {occurrence} from "./routines.js";
 // Dates here are civil dates. A six-month review ends with the selected month.
 export function monthAt(date, delta = 0) {
   const [y, m] = date.split("-").map(Number);
@@ -191,9 +192,12 @@ export function collectPeriod({
 // Repeat from completion, so missed days never create a backlog.
 export function nextTask(task, id, shift) {
   const { cadence, completed } = task;
-  if (!completed || !["daily", "weekly", "monthly"].includes(cadence)) return;
+  if (!completed || !["daily", "weekly", "monthly","schedule"].includes(cadence)) return;
   let slot;
-  if (cadence === "monthly") {
+  if (cadence==="schedule") {
+    slot=occurrence(task.routine,shift(task.slot>completed?task.slot:completed,1));
+    if(!slot)return;
+  } else if (cadence === "monthly") {
     const last = shift(monthAt(completed, 2), -1);
     slot =
       monthAt(completed, 1).slice(0, 8) +
@@ -209,9 +213,9 @@ export function nextTask(task, id, shift) {
     "minutes",
     "people",
     "autoPeople",
-    "cadence",
+    "cadence","routine","alertTimes","description",
   ])
-    if (task[key] !== undefined) next[key] = task[key];
+    if (task[key] !== undefined) next[key] = structuredClone(task[key]);
   if (task.checklist) next.checklist = task.checklist.map(({ title }) => ({title, done:false}));
   return next;
 }

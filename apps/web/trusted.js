@@ -138,6 +138,7 @@ export async function trusted(f, me, initialDocument = undefined, existing = und
   const file = (source) => loadDevice(source, f.id, me.id, "recovery");
   const photos = taskPhotos(session.call, cache.photo, () => offlineEnabled(device));
   const wishes = wishStore(session, f.role === "viewer", me.name, photos);
+  wishes.composerDraft = cache.draft;
   const resume = navigator.locks && offlinePlanner(wishes, session, cache, f.role === "viewer", () => offlineEnabled(device),
       (state, useServer) => window.dispatchEvent(new CustomEvent("hourzo-planner-sync",{detail:{state,useServer}})));
   async function restore(source) {
