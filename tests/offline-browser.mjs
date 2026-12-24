@@ -172,7 +172,7 @@ try {
   await planner
     .getByRole("checkbox", { name: "Revised task", exact: true })
     .click();
-  await planner.locator(".doneFold summary").waitFor();
+  assert(await planner.getByRole("checkbox", {name:"Revised task", exact:true}).isChecked());
   for (let n = 0; n < 100; n++) {
     if (
       await page.evaluate(async () =>
@@ -194,7 +194,6 @@ try {
     .waitFor({ state: "attached" });
   await planner.locator(".dayName").click();
   await planner.locator(".weekBar").getByLabel("Today").click();
-  await planner.locator(".doneFold summary").click();
   await planner.getByText("Revised task", { exact: true }).first().waitFor();
   assert(
     !(await page.evaluate(() =>
@@ -233,7 +232,6 @@ try {
   await context.setOffline(false);
   await alert.waitFor({ state: "hidden" });
   await goto("/?open=task");
-  await planner.locator(".doneFold summary").click();
   await planner.getByText("Revised task", { exact: true }).first().waitFor();
   assert.equal(
     await page.evaluate(() => window.planimo.draft("planner")),

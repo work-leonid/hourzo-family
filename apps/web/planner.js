@@ -1885,7 +1885,7 @@ export async function openPlanner(store, lang, page = null) {
       agenda.insertBefore(
         dock,
         agenda.querySelector(
-          ".projectGroup,.doneFold,.task:has(>input:checked)",
+          ".projectGroup",
         ),
       );
     } else if (kind === "note") card.append(dock);
@@ -2383,6 +2383,13 @@ export async function openPlanner(store, lang, page = null) {
         Math.max(8, Math.min(innerHeight - height - 8, y)) + "px";
       menu.scrollTop = 0;
     }
+    function action(icon, label, run, separate = false) {
+      const control = button(menu, label, run);
+      control.classList.add("menuAction");
+      if (separate) control.classList.add("separate");
+      if (icon === "trash") control.classList.add("reviewDelete");
+      glyph(control, icon);
+    }
     function page() {
       menu.replaceChildren();
       menu.focus({ preventScroll: true });
@@ -2464,25 +2471,25 @@ export async function openPlanner(store, lang, page = null) {
     function quick() {
       page();
       if (feed) {
-        button(menu, t("Открыть задачу", "Open task"), () => {
+        action("openItem", t("Открыть задачу", "Open task"), () => {
           menu.close();
           anchor.querySelector(".openTask").click();
         });
-        if (store.photos) button(menu,t("Добавить фото","Add photos"),()=>{
+        if (store.photos) action("photo",t("Добавить фото","Add photos"),()=>{
           menu.close();
           anchor.querySelector(".openTask").click();
           dialog.querySelector(".documentSheet .taskGallery input[type=file]")?.click();
         });
-        button(menu, t("Параметры задачи", "Task settings"), rename);
+        action("adjust", t("Параметры задачи", "Task settings"), rename);
         if (outgoing(task) || (!task.done && recipients().length))
-          button(menu,t("Поручить задачу","Assign task"),()=>{ menu.close(); delegate(task); });
-        button(menu, t("Чек-лист", "Checklist"), () => {
+          action("person",t("Поручить задачу","Assign task"),()=>{ menu.close(); delegate(task); });
+        action("taskList", t("Чек-лист", "Checklist"), () => {
           menu.close();
           expandedLists.add(task.id);
           render();
           focusList(task);
         });
-        button(menu, t("После другой задачи", "After another task"), () => {
+        action("depends", t("После другой задачи", "After another task"), () => {
           page();
           const choose = item => {
             if (item) task.after = item.id;
@@ -2504,14 +2511,14 @@ export async function openPlanner(store, lang, page = null) {
           }
           back();
         });
-        button(menu, project ? t("Сменить проект", "Change project") : t("Добавить в проект", "Add to project"), chooseProject);
+        action("folder", project ? t("Сменить проект", "Change project") : t("Добавить в проект", "Add to project"), chooseProject, true);
         for (const [kind, label] of [
           ["clock", t("Время и срок", "Time and deadline")],
           ["people", t("Участники", "Participants")],
           ["money", t("Сумма", "Amount")],
         ]) {
           if (kind === "people" && !familyNames.length) continue;
-          button(menu, label, () => {
+          action(kind, label, () => {
             menu.close();
             editProperty(
               anchor.querySelector(".property." + kind) || anchor,
@@ -2520,7 +2527,7 @@ export async function openPlanner(store, lang, page = null) {
             );
           });
         }
-        button(menu, t("Перенести", "Move to"), moves).className = "separate";
+        action("calendar", t("Перенести", "Move to"), moves, true);
       } else moves();
       if (review) {
         button(menu, t("Без даты", "Unscheduled"), () => apply(""));
@@ -2571,8 +2578,9 @@ export async function openPlanner(store, lang, page = null) {
       if (feed) back();
     }
     function otherActions() {
+      const option = feed ? action : (_, label, run) => button(menu, label, run);
       if (projectFor(task))
-        button(menu, t("Заметка в проект", "Project note"), () => {
+        option("note", t("Заметка в проект", "Project note"), () => {
           menu.close();
           const group = anchor.closest(".projectGroup");
           if (group)
@@ -2589,11 +2597,11 @@ export async function openPlanner(store, lang, page = null) {
             dialog.querySelector('[data-entry="note"]').click();
           else body.querySelector(".newProjectNote")?.click();
         });
-      button(menu, t("Повторить завтра", "Repeat tomorrow"), () =>
+      option("repeat", t("Повторить завтра", "Repeat tomorrow"), () =>
         apply(shift(today, 1), true),
       );
       if (["later","inbox"].includes(task.slot) && !projectFor(task) && !task.done)
-        button(menu, t("Сделать проектом", "Turn into project"), () => {
+        option("folder", t("Сделать проектом", "Turn into project"), () => {
           if (task.note) {
             task.entries = [{ date: "", text: task.note }];
             delete task.note;
@@ -2614,7 +2622,7 @@ export async function openPlanner(store, lang, page = null) {
           menu.close();
           refresh();
         });
-      button(menu, t("Удалить", "Delete"), () => {
+      option("trash", t("Удалить", "Delete"), () => {
         if (outgoing(task)) {
           menu.close();
           delegate(task);
@@ -3141,8 +3149,11 @@ export async function openPlanner(store, lang, page = null) {
     check.checked = !!item.done;
     check.setAttribute("aria-label", item.title);
     check.onchange = () => {
+      const restoreFocus = root.activeElement === check;
       model = setTaskDone(model, item, check.checked, index);
       refresh();
+      if (restoreFocus)
+        dialog.querySelector('[data-task-id="' + CSS.escape(item.id) + '"] > input')?.focus({preventScroll:true});
     };
     const name = add(line, "div");
     line.openEditor = () => renameInline(true);
@@ -3277,27 +3288,14 @@ export async function openPlanner(store, lang, page = null) {
     link.dataset.project = project.id;
     if (mode !== "stream" && !parent.closest(".taskProject")) glyph(link, "folder");
   }
-  const expandedDone = new Set();
 
   const byTime = (a, b) => taskOrderTime(a).localeCompare(taskOrderTime(b));
-  function taskFold(parent, key, items) {
-    if (!items.length) return;
-    const fold = add(parent, "details", null, "doneFold");
-    fold.open = expandedDone.has(key);
-    fold.ontoggle = () => {
-      if (!fold.isConnected) return;
-      if (fold.open) expandedDone.add(key);
-      else expandedDone.delete(key);
-    };
-    add(fold, "summary", t("Выполнено", "Completed") + " · " + items.length);
-    for (const task of items) row(fold, task);
-  }
   let taskFilter = "all";
   function taskList(parent) {
     const today = localDate();
     const all = model.items.filter(i => i.type === "task");
     const filters = add(parent, "div", null, "taskFilters");
-    const groups = new Map(), done = [];
+    const groups = new Map();
     for (const [key, name] of [["all", t("Все", "All")], ["inbox", inbox], ["today", t("Сегодня", "Today")]]) {
       const items = all.filter(i => key === "all" || i.slot === (key === "today" ? today : key));
       const control = button(filters, name, () => {
@@ -3309,7 +3307,6 @@ export async function openPlanner(store, lang, page = null) {
       add(control, "span", items.filter(i => !i.done).length);
       if (key !== taskFilter) continue;
       for (const task of items) {
-        if (task.done) { done.push(task); continue; }
         const slot = task.slot || "";
         if (!groups.has(slot)) groups.set(slot, []);
         groups.get(slot).push(task);
@@ -3334,7 +3331,6 @@ export async function openPlanner(store, lang, page = null) {
     if (taskFilter !== "inbox") received(agenda, taskFilter==="today" ? today : null);
     if (!groups.size && !agenda.childElementCount) add(agenda, "p", t("Нет открытых задач", "No open tasks"), "freeDate");
     captureRow(agenda);
-    taskFold(agenda, "tasks:" + taskFilter, done);
   }
   function todayAgenda(parent, date, plans, items, beside = false) {
     const birthdays = plans.filter(({p}) => topic(p) === 6);
@@ -3346,11 +3342,9 @@ export async function openPlanner(store, lang, page = null) {
     if (!beside && store.addFamilyEvent)
       roundAction(parent.closest(".dayContent").querySelector(".stamp"), "calendar", t("Добавить событие", "Add event"), () =>
         parent.closest(".dayContent").querySelector(".dayActions .calendar")?.closest("button").click());
-    const done = items.filter(i => i.done);
-    for (const item of items.filter(i => !i.done).sort(byTime)) row(parent, item);
+    for (const item of [...items].sort(byTime)) row(parent, item);
     received(parent,date);
     if (!beside) captureRow(quickBar);
-    taskFold(parent, date, done);
   }
   function dayAgenda(parent, date, plans, items) {
     if (page && mode === "stream") return todayAgenda(parent, date, plans, items);
@@ -3360,8 +3354,7 @@ export async function openPlanner(store, lang, page = null) {
       return;
     }
     const timed = [],
-      flexible = [],
-      complete = [];
+      flexible = [];
     for (const plan of plans) {
       const entry = { plan, time: plan.p.time || "" };
       if (plan.p.time) timed.push(entry);
@@ -3370,8 +3363,7 @@ export async function openPlanner(store, lang, page = null) {
     const unscheduled = [];
     for (const task of items) {
       const entry = { task, time: taskOrderTime(task) };
-      if (task.done) complete.push(task);
-      else if (task.time || task.part) timed.push(entry);
+      if (task.time || task.part) timed.push(entry);
       else unscheduled.push(task);
     }
     function show(container, entry) {
@@ -3384,7 +3376,6 @@ export async function openPlanner(store, lang, page = null) {
       add(parent, "div", t("Без времени", "Anytime"), "anytime");
     for (const entry of flexible) show(parent, entry);
     groupedTasks(parent, unscheduled);
-    taskFold(parent, date, complete);
   }
   function groupedTasks(parent, items, project) {
     const groups = new Map([[undefined, []]]);
@@ -3398,13 +3389,11 @@ export async function openPlanner(store, lang, page = null) {
       if (p) projectNoteAction(container, p);
       group.sort(
         (a, b) =>
-          Number(!!a.done) - Number(!!b.done) ||
-          (project ? 0 : taskOrderTime(a).localeCompare(taskOrderTime(b))),
+          project ? 0 : byTime(a,b),
       );
       for (const item of group) row(container, item, !!project);
     }
   }
-  const completedProjects = new Set();
   function tasks(parent, key, project) {
     if (!project) drop(parent.closest(".currentDay") || parent, key);
     const items = project
@@ -3419,44 +3408,11 @@ export async function openPlanner(store, lang, page = null) {
           return shift(monthAt(slot.slice(1) + "-01", 1), -1);
         return "9999";
       };
-      const active = items
-        .filter((i) => !i.done)
-        .sort(
-          (a, b) =>
-            dateKey(a).localeCompare(dateKey(b)) ||
-            taskOrderTime(a).localeCompare(taskOrderTime(b)),
-        );
-      for (const item of active) row(parent, item, true);
+      items.sort((a, b) =>
+        dateKey(a).localeCompare(dateKey(b)) || byTime(a,b),
+      );
+      for (const item of items) row(parent, item, true);
       captureRow(parent);
-      const done = items.filter((i) => i.done);
-      if (done.length) {
-        const fold = add(parent, "div", null, "projectDone");
-        const toggle = roundAction(
-          parent.querySelector(".projectTasks"),
-          "completed",
-          t("Показать выполненные", "Show completed"),
-          () => {
-            if (completedProjects.has(project.id))
-              completedProjects.delete(project.id);
-            else completedProjects.add(project.id);
-            sync();
-          },
-        );
-        function sync() {
-          const show = completedProjects.has(project.id);
-          fold.hidden = !show;
-          toggle.title = show
-            ? t("Скрыть выполненные", "Hide completed")
-            : t("Показать выполненные", "Show completed") + " · " + done.length;
-          toggle.setAttribute("aria-label", toggle.title);
-          toggle.setAttribute("aria-expanded", String(show));
-          if (show && !fold.children.length)
-            for (const item of done) row(fold, item, true);
-        }
-        toggle.append(t("Выполненные","Completed") + " · " + done.length);
-        fold.before(parent.querySelector(".projectTasks"));
-        sync();
-      }
       return;
     } else groupedTasks(parent, items, project);
     if (mode === "stream" || (page && mode === "later")) return;
@@ -3715,6 +3671,11 @@ export async function openPlanner(store, lang, page = null) {
       dock.scrollIntoView({ block: "nearest" });
     }
     function cancel() {
+      if (!quick && state.kind === "note" && paragraph() &&
+          !confirm(t("Удалить несохранённую запись и ответы?", "Discard the unsaved entry and answers?"))) {
+        input.focus({preventScroll:true});
+        return;
+      }
       const trigger = state.kind === "task" ? startTask : startNote;
       drafts.delete(key);
       if (quick) {
@@ -3761,6 +3722,8 @@ export async function openPlanner(store, lang, page = null) {
     let kinds, rich;
     if (currentProject) {
       kinds = add(dock, "div", null, "projectKinds");
+      // WebKit blurs the editor on mouse down before dispatching the click.
+      kinds.onmousedown = event => event.preventDefault();
       for (const [kind, icon, label] of [
         ["task", "check", t("Задача", "Task")],
         ["note", "note", t("Заметка", "Note")],
@@ -3933,6 +3896,7 @@ export async function openPlanner(store, lang, page = null) {
       } else advance();
       input.focus();
     });
+    reflect.className = "promptMode";
     const next = button(tools, t("Дальше", "Next"), advance);
     // Keep the input focused while clicking its tools in WebKit.
     tools.onmousedown = (e) => {
@@ -4018,6 +3982,13 @@ export async function openPlanner(store, lang, page = null) {
       reflect.hidden = !state.guided && !extras;
       self.hidden = !personalOpen && (!extras || state.guided);
       dismiss.hidden = state.guided;
+      const dayNote = !quick && state.kind === "note";
+      if (save.classList.contains("saveEntry") !== dayNote) {
+        save.classList.toggle("saveEntry", dayNote);
+        save.replaceChildren();
+        if (dayNote) save.textContent = t("Сохранить", "Save");
+        else glyph(save, "confirm");
+      }
       save.disabled = !paragraph();
       next.hidden = !state.guided || state.answers.length >= 2;
       next.disabled = !typing;
@@ -6217,6 +6188,10 @@ export async function openPlanner(store, lang, page = null) {
   return close;
 }
 const icons = {
+  openItem:"M10 5H6q-3 0-3 3v10q0 3 3 3h10q3 0 3-3v-4M13 3h8v8M21 3 10 14",
+  depends:"M4 3h5v5H4zM15 16h5v5h-5zM6.5 8v5q0 5 5 5H15",
+  repeat:"M17 2l4 4-4 4M21 6H9a6 6 0 0 0-6 6M7 22l-4-4 4-4M3 18h12a6 6 0 0 0 6-6",
+  people:"M13 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M2 20c0-8 14-8 14 0M16 5a3.5 3.5 0 0 1 0 7M18 15q4 1 4 5",
   photo:"M6 4h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3V7q0-3 3-3ZM3 16l5-5 5 5 3-3 5 5M15 9a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0",
   inbox:"M3 13l4-9h10l4 9v7H3zM3 13h6l1 3h4l1-3h6",
   chevronDown:"M6 9l6 6 6-6",
@@ -6745,7 +6720,7 @@ button:active:not(:disabled){opacity:.68}
 .moneyEditor:focus-within{box-shadow:none}
 .moneyButtons,.optionFields .full{grid-column:1/-1}
 .projectSettings summary{display:flex;gap:8px;align-items:flex-start;font-size:14px;color:var(--muted);margin:12px 0;list-style:none}
-.projectSettings summary::-webkit-details-marker,.doneFold summary::-webkit-details-marker{display:none}
+.projectSettings summary::-webkit-details-marker{display:none}
 .projectSettings summary span{flex:1;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line}
 .projectSettings summary .glyph{order:1;flex:none;width:17px;height:17px;margin:4px 6px}
 .projectSettings[open] summary .glyph,.projectSettings summary:hover .glyph{color:var(--accent)}
@@ -6758,7 +6733,6 @@ button:active:not(:disabled){opacity:.68}
 
 [role=region].projects .feedTask .taskMeta{margin-top:0}
 [role=region].projects .feedTask div.taskTitle{padding:6px 0}
-[role=region] .doneFold summary{list-style:none}
 .dock[data-kind="task"].editing{flex-direction:column;align-items:stretch;gap:4px;padding:8px}
 .dock[data-kind="task"] .compose{flex:auto}
 .dock[data-kind="task"] .composerTools{gap:4px;flex-wrap:nowrap;align-items:flex-start}
@@ -6971,7 +6945,13 @@ button:active:not(:disabled){opacity:.68}
   .streaming .dayContent>.dock>.dayActions button{width:26px}
  }
 }
-[role=region] dialog.taskMenu{width:min(228px,94vw);border-radius:12px;box-shadow:0 5px 22px #0002}
+dialog.taskMenu:focus{outline:none}
+[role=region] .taskMenu button.menuAction{display:flex;align-items:center;gap:10px;text-align:left;width:100%;min-height:32px;padding:5px 9px}
+.menuAction .glyph{width:16px;height:16px;opacity:.8;pointer-events:none}
+@media(pointer:coarse){
+ [role=region] .taskMenu button.menuAction{min-height:44px;font-size:15px}
+}
+[role=region] dialog.taskMenu{width:min(248px,94vw);border-radius:12px;box-shadow:0 5px 22px #0002}
 [role=region] .taskMenu button{font:400 14px/20px var(--ui);border-radius:7px;padding:6px 10px}
 [role=region] .stamp .dayHeading{display:flex;align-items:baseline;justify-content:flex-start;gap:8px;padding:0;text-align:left;color:var(--ink);font:600 16px/24px var(--ui)}
 [role=region] .stamp .dayHeading time{font:600 15px/22px var(--ui);letter-spacing:-.01em;color:var(--ink);white-space:nowrap}
@@ -7087,7 +7067,6 @@ button:active:not(:disabled){opacity:.68}
 [role=region] .pendingRow .pendingTitle{display:block;color:var(--ink);text-align:left;padding:0;font:inherit;overflow-wrap:anywhere;max-width:100%}
 [role=region] .pendingRow small{color:var(--muted);font:400 13px/20px var(--ui)}
 [role=region] .pendingRow button{padding:6px 3px;font:500 13px/20px var(--ui)}
-[role=region] .doneFold summary{cursor:pointer;font:400 13px/30px var(--ui);color:var(--muted)}
 
 [role=region] .dayAgenda .dock[data-date][data-kind=task].editing{background:none;margin:0;padding:0;gap:0}
 [role=region] .dayAgenda .dock[data-date][data-kind=task] .compose{position:relative;padding-left:27px}
@@ -7335,6 +7314,10 @@ button:active:not(:disabled){opacity:.68}
 [role=region] .composerTools>.fullPage .glyph,.noteTop .glyph,.editors .glyph{display:block;width:17px;height:17px}
 [role=region] .dayContent .dock[data-date]:not([data-kind=task]).editing{padding:10px}
 [role=region] .dayContent .dock[data-date]:not([data-kind=task]) .message{padding:0}
+[role=region] .dock.guided .thread{padding:0 0 8px}
+[role=region] .dock.guided .thread>div{width:auto;max-width:none;background:none;padding:0;margin:2px 0 12px}
+[role=region] .dock.guided .composerTools>.promptMode{margin-right:auto;padding-inline:0 6px}
+[role=region] .dock .composerTools .saveEntry{display:flex;align-items:center;justify-content:center;width:auto;padding:0 10px;font:540 14px/20px var(--ui)}
 [role=region] .journalTitle{gap:8px;flex-wrap:wrap}
 [role=region] .journalTitle .editors{flex:none;margin-left:auto;align-items:center;gap:4px}
 [role=region] .editors button{height:32px;min-width:32px;gap:5px;align-items:center;justify-content:center;padding:4px 6px;border-radius:8px;font:500 13px/18px var(--ui)}
@@ -7400,8 +7383,6 @@ button:active:not(:disabled){opacity:.68}
 [role=region]:is(.daily,.tasksMode) .feedTask div.taskTitle:has(.taskMeta>.taskValue:only-child){display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
 [role=region]:is(.daily,.tasksMode) .feedTask .taskTitle .editableTitle{min-width:0}
 [role=region]:is(.daily,.tasksMode) .feedTask .taskMeta{margin-left:auto;flex:0 0 auto;max-width:100%}
-[role=region]:is(.daily,.tasksMode) .doneFold summary:before{content:"›";display:inline-block;margin-right:7px}
-[role=region]:is(.daily,.tasksMode) .doneFold[open] summary:before{transform:rotate(90deg)}
 [role=region] .dayAgenda .eventText:has(time){flex-wrap:wrap}
 [role=region] .dayAgenda .eventText:has(time)>span{flex:1;min-width:100px}
 [role=region] .dayAgenda .eventText time{width:auto;min-width:62px;max-width:100%}
@@ -7551,7 +7532,7 @@ button:active:not(:disabled){opacity:.68}
 [role=region].daily:not(.writing)>main{flex:1 0 auto;width:100%;padding-block:0 calc(12px + var(--capture-height,0px));margin-block:0}
 [role=region].daily:not(.writing) .quickBar.homeBar,[role=region] .sideBar{
  position:sticky;top:auto;bottom:0;order:20;flex:none;display:flex;align-items:center;gap:8px;
- width:100%;height:auto;min-height:66px;padding:11px 0 calc(11px + env(safe-area-inset-bottom));
+ width:100%;height:auto;min-height:50px;padding:6px 0 calc(6px + env(safe-area-inset-bottom));
  margin:0 auto;background:var(--paper);pointer-events:auto;border-top:1px solid var(--line);z-index:12
 }
 [role=region].daily .homeBar .pageTabs{inset:auto auto 100% 0}
@@ -7566,13 +7547,13 @@ button:active:not(:disabled){opacity:.68}
 [role=region].daily .homeBar .inlineCapture .quickTask .compose{margin:0}
 [role=region].daily .homeBar .inlineCapture .quickTask .composerTools{position:static}
 [role=region].daily .quickBar.homeBar>button:not(.quickDate),[role=region] .sideBar>button{
- display:grid;place-items:center;flex:none;width:42px;height:42px;padding:0;margin:0;border-radius:var(--control-radius,12px);background:none;color:var(--muted)
+ display:grid;place-items:center;flex:none;width:36px;height:36px;padding:0;margin:0;border-radius:10px;background:none;color:var(--muted)
 }
 [role=region].daily .quickBar.homeBar>button.homeProjects,[role=region] .sideBar>button.homeProjects{margin:0 auto 0 -7px;width:auto;padding:0 7px;font:540 16px/22px var(--ui);color:var(--ink)}
 [role=region].daily .quickBar.homeBar>button.dailyNote{order:2}
 [role=region].daily .quickBar.homeBar>button.homePlus,[role=region] .sideBar>button.homePlus{background:var(--accent);color:var(--paper)}
-[role=region].daily .homeBar>button .glyph,[role=region] .sideBar .glyph{width:21px;height:21px}
-[role=region].daily .homeBar>button.homePlus .glyph,[role=region] .sideBar .homePlus .glyph{width:24px;height:24px}
+[role=region].daily .homeBar>button .glyph,[role=region] .sideBar .glyph{width:17px;height:17px}
+[role=region].daily .homeBar>button.homePlus .glyph,[role=region] .sideBar .homePlus .glyph{width:20px;height:20px}
 [role=region].daily .quickBar.homeBar>button:not(.homePlus):is(:hover,[aria-expanded=true]),[role=region] .sideBar>button:not(.homePlus):hover{background:var(--hover)}
 [role=region].daily .toast:not(:empty){z-index:14;bottom:calc(85px + var(--capture-height,0px) + env(safe-area-inset-bottom))}
 [role=region].daily:not(.writing) .currentDay .stamp,[role=region] .todayAlongside .stamp{
@@ -7613,7 +7594,8 @@ button:active:not(:disabled){opacity:.68}
 @media(max-width:700px){
  .feedWeek .mobileCalendar{display:flex}
  [role=region].daily:not(.writing){padding-inline:clamp(16px,5vw,20px);padding-top:env(safe-area-inset-top)}
- [role=region].daily .quickBar.homeBar>button:not(.quickDate,.homeProjects){width:44px;height:44px}
+ [role=region].daily .quickBar.homeBar>button:not(.quickDate){min-width:44px;min-height:44px}
+ [role=region].daily .quickBar.homeBar>button.homePlus{background-clip:content-box;padding:4px;box-sizing:border-box;border-radius:14px}
 }
 @media(min-width:1100px){
  .todayAlongside>.dayContent{flex:1 0 auto;padding-bottom:16px}

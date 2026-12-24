@@ -52,13 +52,16 @@ try {
         await quick.fill("Проверить длинный текст задачи и сохранить высоту");
         assert.equal(await height(),initialHeight);
         await quick.press("Escape");
+        const before = await check.boundingBox();
         await check.click();
+        assert(await check.isChecked());
+        assert.deepEqual(await check.boundingBox(),before);
+        assert.equal(await agenda.locator(".doneFold").count(),0);
         await root.locator(".quickMenu").click();
         await root.locator(".pageTabs").getByText("Задачи").click();
         await root.locator(".taskFilters").waitFor();
         assert.equal(await agenda.locator(".appointment").count(),0);
         await agenda.getByText("Купить кофе").waitFor();
-        await agenda.locator(".doneFold summary").click();
         await check.click();
         await root.locator(".taskFilters").getByText("Входящие").click();
         await agenda.getByText("Без срока").waitFor();
@@ -84,7 +87,20 @@ try {
         await root.locator(".eventBack").click();
         await root.locator(".dailyNote").click();
         const note = root.locator('.dock[data-date] .message');
+        const editor = root.locator(".dock[data-date]");
+        await editor.getByRole("button",{name:"С вопросами"}).click();
         await note.fill("Столик на шестерых");
+        await editor.getByRole("button",{name:"Дальше"}).click();
+        await note.fill("Вечерняя прогулка");
+        await editor.getByRole("button",{name:"Свернуть"}).click();
+        let guarded = false;
+        page.once("dialog", async dialog => {
+          guarded = dialog.type() === "confirm";
+          await dialog.dismiss();
+        });
+        await editor.locator("button.dismiss").click();
+        assert(guarded);
+        assert.equal(await note.inputValue(),"Столик на шестерых\n\nВечерняя прогулка");
         await root.locator('.dock[data-date] button.confirm').click();
         await root.locator(".journal").waitFor();
         await root.locator(".stamp button.calendar").click();

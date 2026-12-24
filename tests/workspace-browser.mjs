@@ -78,7 +78,6 @@ try {
       await day.locator(".dayTask.done").click();
       const opened = month.locator("[data-planner-root] .currentDay");
       await opened.getByText("Встреча в парке", { exact: false }).first().waitFor();
-      await opened.locator(".doneFold summary").click();
       await opened.getByText("забрать заказ", { exact: true }).waitFor();
       await opened.locator(".eventText").click();
       const edit = opened.locator(".calendarEvent");
@@ -145,16 +144,16 @@ try {
           ".dayAgenda .editableTitle,.dayAgenda .eventText>span,.dayAgenda .anytime",
         )
         .allTextContents();
-      assert.deepEqual(order.slice(0, 5), [
+      assert.deepEqual(order.slice(0, 6), [
         "Созвон с клиентом",
         "Забрать девочек",
         "обед",
         "сделать максиму уроки",
+        "Отобрать фотографии",
         "Найти старые скриншоты",
       ]);
       const lunch = card.getByRole("checkbox", { name: "обед" });
       await lunch.click();
-      await card.locator(".doneFold summary").click();
       assert(await lunch.isChecked());
       await lunch.click();
       const taskRow = card.locator(".feedTask").filter({ hasText: "обед" });
@@ -504,7 +503,6 @@ try {
       await page.keyboard.insertText("новое название вечером");
       const treeCheck = shell.getByRole("checkbox", { name: "купить ёлку" });
       await treeCheck.click();
-      await shell.locator(".tasksMode .doneFold summary").click();
       assert(await treeCheck.isChecked());
       await treeCheck.click();
       assert.equal(await shell.locator(".taskGroup").count(),2);
@@ -643,7 +641,7 @@ try {
       await shell.locator(".toast").getByLabel("Отменить").click();
       await marker.click();
       await card.getByRole("checkbox", { name: "позвонить Максиму" }).click();
-      await card.locator(".doneFold summary").waitFor();
+      assert(await card.getByRole("checkbox", { name: "позвонить Максиму" }).isChecked());
       assert(await marker.evaluate((el) => el.classList.contains("complete")));
       await page.click("#planner");
       await shell.waitFor({ state: "detached" });
@@ -921,8 +919,7 @@ try {
       assert(await sheet.getByRole("checkbox").first().isChecked());
       await sheet.getByLabel("Назад").click();
       await undated.getByRole("checkbox").click();
-      await undated.waitFor({ state: "hidden" });
-      await shell.getByRole("button", { name: /Показать выполненные/ }).click();
+      assert(await undated.getByRole("checkbox").isChecked());
       await undated.getByRole("checkbox").uncheck();
       await shell.locator(".addDaily").click();
       await quick.fill("завтра разобрать билеты");
