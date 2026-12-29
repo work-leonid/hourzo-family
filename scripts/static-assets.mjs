@@ -48,3 +48,21 @@ ${key ? verificationPage(dir, app, key) : ""}`,
   );
   writeFileSync(join(dir, "robots.txt"), "User-agent: *\nDisallow: /api/\n");
 }
+
+export function verifyAssets(config, key) {
+  if (!key) return;
+  const { ORIGIN: app, SITE_ORIGIN: site } = config.vars;
+  const read = (file) =>
+    readFileSync(join(config.assets.directory, file), "utf8");
+  const headers = read("_headers");
+  const page = read("verify.html");
+  if (
+    !read("index.html").includes(
+      `<meta name="hourzo-site" content="${site}">`,
+    ) ||
+    !page.includes(`turnstile.render("#check",{sitekey:"${key}"`) ||
+    !headers.includes("frame-src " + site) ||
+    !headers.includes("frame-ancestors " + app)
+  )
+    throw Error("Incomplete Turnstile deployment");
+}

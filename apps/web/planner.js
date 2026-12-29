@@ -1,3 +1,4 @@
+import { planBoard, planningPeriod, planningStyles } from "./plan-board.js";
 import {occurrence,rollRoutines} from "./routines.js";
 import {taskGallery, galleryStyles} from "./task-gallery.js";
 import { noteEditor } from "./planner-editor.js";
@@ -25,6 +26,10 @@ import {
   period,
   taskOrderTime,
   monthAt,
+  monthKey,
+  weekKey,
+  monday,
+  shiftDate as shift,
 } from "./planner-period.js";
 import { readYear } from "../../packages/private/document.js";
 import { day, iso, weekDay } from "../../shared/dates.js";
@@ -38,8 +43,6 @@ import {
 } from "../../shared/workspace.js";
 
 const year = (d) => Number(d.slice(0, 4));
-const shift = (d, n) => iso(year(d), day(year(d), d) + n);
-const monday = (d) => shift(d, 1 - weekDay(year(d), day(year(d), d)));
 const localDate = () => {
   const now = new Date();
   return new Date(now - now.getTimezoneOffset() * 60000)
@@ -2084,6 +2087,12 @@ export async function openPlanner(store, lang, page = null) {
     return form;
   }
   function moveDraggedTask(key) {
+    if (mode === "planning") {
+      const task = drag;
+      drag = null;
+      movePlanned(task, key);
+      return;
+    }
     rememberMove(drag, key);
     drag.slot = key;
     drag = null;
@@ -2157,8 +2166,6 @@ export async function openPlanner(store, lang, page = null) {
   const inbox = t("Входящие", "Inbox"),
     later = t("На будущее", "Someday"),
     projects = t("Проекты", "Projects");
-  const monthKey = (d) => "m" + d.slice(0, 7),
-    weekKey = (d) => "w" + monday(d);
   function label(k) {
     if (!k) return t("Без даты", "Unscheduled");
     if (k === "inbox") return inbox;
@@ -2197,7 +2204,7 @@ export async function openPlanner(store, lang, page = null) {
       undo = null;
       toast.replaceChildren();
       model = snapshot;
-      if (!["stream","projects","tasks","later","review","journal"].includes(mode) &&
+      if (!["stream","projects","tasks","later","review","journal","planning"].includes(mode) &&
           !model.items.some(i=>i.id===mode)) mode="stream";
       refresh();
     };
@@ -2484,9 +2491,10 @@ export async function openPlanner(store, lang, page = null) {
     delete item.rank;
     clearTimeout(hideUndo);
     toast.textContent = (slot ? label(slot) : t("Без даты","No date")) + " ";
-    if (/^[mw]/.test(slot))
+    if (mode !== "planning" && /^[mw]/.test(slot))
       button(toast, t("Открыть дела", "View tasks"), () => {
         selected = slot.startsWith("m") ? slot.slice(1) + "-01" : slot.slice(1);
+        horizon = slot.startsWith("m") ? "month" : "week";
         mode = "later";
         toast.replaceChildren();
         render();
@@ -2647,9 +2655,10 @@ export async function openPlanner(store, lang, page = null) {
     save.className="shareTask";
     save.disabled=!members.some(m=>m.userId===to);
   }
-  function received(parent, date) {
+  function received(parent, date, exact = false) {
     for (const a of calendar.assignments || []) {
-      if (a.to !== page?.uid || (date && a.slot !== date && !(date === localDate() && a.slot < date && !a.done))) continue;
+      const overdue = !exact && date === localDate() && a.slot < date && !a.done;
+      if (a.to !== page?.uid || (date && a.slot !== date && !overdue)) continue;
       const line = add(parent,"div",null,"assignedRow");
       const check = add(line,"input");
       check.type="checkbox";
@@ -3176,9 +3185,10 @@ export async function openPlanner(store, lang, page = null) {
     model.items.push({id,type:"project",title:name});
     return id;
   }
-  function addFromBar(text,slot) {
+  function addFromBar(text,slot, {fixedSlot = false} = {}) {
     const tags=captureTags(text,recipients());
     const task=newTask(tags.title,slot);
+    if (fixedSlot) task.slot = slot;
     checkpoint();
     model.items.push(task);
     if(tags.project)assignProject(task,taggedProject(tags.project));
@@ -3304,7 +3314,7 @@ export async function openPlanner(store, lang, page = null) {
       title.blur();
     };
     title.onblur = (event) => {
-      line.draggable = true;
+      line.draggable = mode !== "planning" || movable(item);
       const target = event.relatedTarget;
       const next = value();
       title.textContent = next || item.title;
@@ -3322,6 +3332,8 @@ export async function openPlanner(store, lang, page = null) {
       item.title = parsed.title;
       if (!titlePointer) title.textContent = item.title;
       check.setAttribute("aria-label", item.title);
+      const move = line.querySelector(".planMove");
+      if (move) move.title = move.ariaLabel = t("Запланировать · ", "Schedule · ") + item.title;
       applyTitleFields(item, parsed);
       if (date && date !== item.slot) {
         rememberMove(item, date);
@@ -3615,10 +3627,10 @@ export async function openPlanner(store, lang, page = null) {
       focusList(item);
     },"step:"+item.id);
   }
-  function row(parent, item, inProject = false) {
+  function row(parent, item, inProject = false, scheduleTask) {
     const line = add(parent, "div", null, "task");
     line.dataset.taskId = item.id;
-    line.draggable = true;
+    line.draggable = !scheduleTask || movable(item);
     line.ondragstart = (e) => {
       drag = item;
       e.dataTransfer.setData("text/plain", item.id);
@@ -3714,6 +3726,7 @@ export async function openPlanner(store, lang, page = null) {
           }
           if (/^[mw]/.test(k)) {
             selected = k.startsWith("m") ? k.slice(1) + "-01" : k.slice(1);
+            horizon = k.startsWith("m") ? "month" : "week";
             mode = "later";
             render();
           } else go(k);
@@ -3742,6 +3755,17 @@ export async function openPlanner(store, lang, page = null) {
         open.setAttribute("aria-label",open.title);
       }
       updateIcon();
+      if (scheduleTask && movable(item)) {
+        const caption = scheduleTask.caption;
+        const action = roundAction(name, "calendar",
+          (caption || t("Запланировать", "Schedule")) + " · " + item.title,
+          () => scheduleTask.pick(item, action));
+        action.classList.add("planMove");
+        if (caption) {
+          add(action, "span", caption);
+          action.title = t("Выбрать дату", "Choose date");
+        }
+      }
       roundAction(name, "moreDots", t("Действия с задачей","Task actions"), () => edit(item,line));
       taskMenu(line, item);
     } else
@@ -3937,10 +3961,12 @@ export async function openPlanner(store, lang, page = null) {
     );
   }
   function focus(parent, key, hint) {
-    field(parent, hint, model.focus[key], (value) => {
+    const input = field(parent, hint, model.focus[key], (value) => {
       model.focus[key] = value;
       if (key === selected) updateStrip(key);
-    }).className = "focus";
+    });
+    input.className = "focus";
+    return input;
   }
   function updateStrip(d) {
     const stamp = dialog.querySelector(`.strip [data-date="${d}"]`);
@@ -6070,6 +6096,100 @@ export async function openPlanner(store, lang, page = null) {
     dialog.scrollTop = 0;
     render();
   }
+  let planMonth = false;
+  const expandedPlanGroups = new Set();
+  const movable = item => !item.done && !item.routine && !outgoing(item);
+  function showPlanTarget(key) {
+    if (key.startsWith("m")) {
+      if (key !== monthKey(selected)) selected = key.slice(1) + "-01";
+      planMonth = true;
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(key)) {
+      selected = key;
+      // A compact month shows dots, and a full cell only shows the first three entries.
+      const cell = body.querySelector('[data-plan-date="'+key+'"]');
+      if (!cell || !cell.querySelector(".planDateLink") ||
+          cell.querySelector(".planDots").offsetHeight ||
+          cell.querySelectorAll(".planLine,.feedTask").length >= 3) planMonth = false;
+    }
+  }
+  function movePlanned(item, key) {
+    if (!movable(item) || key === item.slot || !model.items.includes(item)) return;
+    checkpoint();
+    rememberMove(item, key);
+    item.slot = key;
+    showPlanTarget(key);
+    refresh();
+    revealTask(body,item);
+  }
+  function addPlannedTask(text, key) {
+    showPlanTarget(key);
+    const task = addFromBar(text, key, {fixedSlot:true});
+    if (!root.querySelector("dialog[open]")) {
+      quickBar.querySelector(".planNew")?.focus({preventScroll:true});
+      revealTask(body,task);
+    }
+  }
+  function planningToolbar() {
+    const bar = add(quickBar,"div",null,"planNav periodBar");
+    const first = planMonth ? monthAt(selected) : monday(selected);
+    const last = planMonth ? shift(monthAt(first,1),-1) : shift(first,6);
+    const heading = planMonth ? label(monthKey(selected)) :
+      new Intl.DateTimeFormat(lang,{day:"numeric",month:"short",year:"numeric"})
+        .formatRange(new Date(first+"T12:00"),new Date(last+"T12:00"));
+    add(bar,"h2",heading.replace(/\s+г\.$/, "")).setAttribute("aria-live","polite");
+    for (const [icon, name, dir] of [
+      ["previousWeek", planMonth ? t("Предыдущий месяц","Previous month") : t("Предыдущая неделя","Previous week"), -1],
+      ["nextWeek", planMonth ? t("Следующий месяц","Next month") : t("Следующая неделя","Next week"), 1],
+    ]) roundAction(bar,icon,name,()=>{
+      selected = planMonth ? monthAt(selected,dir) : shift(selected,dir*7);
+      dialog.scrollTop = 0;
+      render();
+      quickBar.querySelector(".planNav button."+icon)?.focus({preventScroll:true});
+    });
+    button(bar,t("Сегодня","Today"),()=>{
+      selected = localDate();
+      dialog.scrollTop = 0;
+      render();
+      quickBar.querySelector(".planNav .today")?.focus({preventScroll:true});
+    }).className="today";
+    const tools=add(quickBar,"div",null,"planTools");
+    const tabs=add(tools,"div",null,"switches planTabs");
+    for (const [month,name] of [[false,t("Неделя","Week")],[true,t("Месяц","Month")]]) {
+      const tab=button(tabs,name,()=>{
+        planMonth=month;
+        dialog.scrollTop=0;
+        render();
+        quickBar.querySelector('.planTabs [aria-pressed=true]')?.focus({preventScroll:true});
+      });
+      tab.setAttribute("aria-pressed",String(planMonth===month));
+    }
+  }
+  function planningView(center) {
+    const today = localDate();
+    const period = planningPeriod({
+      date:selected, month:planMonth, items:model.items, events, today,
+      assigned:(calendar.assignments || []).filter(a=>a.to === page.uid),
+    });
+    planBoard(center,period,{
+      month:planMonth, today, lang, t, add, button, roundAction, glyph, dateText,
+      label, drop, focus, panel, expanded:expandedPlanGroups, byTime, move:movePlanned,
+      tools:quickBar.querySelector(".planTools"), create:addPlannedTask,
+      readDate:text=>parseTaskTitle(captureTags(text,recipients()).title, {
+        today, currency:defaultCurrency(),
+      }).date,
+      row:(parent,item,choose)=>row(parent,item,false,choose),
+      received:(parent,date)=>received(parent,date,true),
+      openDay:selectInFeed,
+      openWeek(date) {
+        selected=date;
+        planMonth=false;
+        render();
+        const cell=body.querySelector('[data-plan-date="'+date+'"]');
+        cell.querySelector(".planDayLink").focus({preventScroll:true});
+        cell.scrollIntoView({block:"nearest"});
+      },
+    });
+  }
   function periodTasks(center) {
     const periods = add(center, "div", null, "switches horizons taskHorizons");
     for (const [key, name] of [["inbox", inbox], ["week", t("Неделя", "Week")], ["month", t("Месяц", "Month")], ["later", later]]) {
@@ -6181,6 +6301,7 @@ export async function openPlanner(store, lang, page = null) {
     quickBar.classList.remove("capturing");
     if (mode === "stream") {
       button(quickBar, projects, () => openSection("projects")).className = "homeProjects";
+      button(quickBar, t("План","Plan"), () => openSection("planning")).className = "homePlan";
       roundAction(quickBar, "note", t("Заметка дня","Day note"), () =>
         body.querySelector(".currentDay .dayActions .note")?.closest("button").click()).classList.add("dailyNote");
       roundAction(quickBar,"plus",t("Добавить задачу","Add task"),focusEntry).classList.add("homePlus");
@@ -6211,7 +6332,8 @@ export async function openPlanner(store, lang, page = null) {
         "calendar",
       );
     }
-    if (mode === "reader") {
+    if (mode === "planning") planningToolbar();
+    else if (mode === "reader") {
       quickBar.style.setProperty("--menu-top","52px");
       if (mode === "reader" && Object.values(model.notes).some(text => text?.trim())) {
         const action = button(quickBar, t("Новая запись", "New entry"), () => startEntry(localDate(), "note"));
@@ -6409,7 +6531,7 @@ export async function openPlanner(store, lang, page = null) {
     tabs.replaceChildren();
     for (const [key, name] of [
       ["stream", page ? t("Сегодня","Today") : t("Лента", "Feed")],
-      ...(page ? [["tasks",t("Задачи","Tasks")], ["review",t("Обзор","Summary")]] : []),
+      ...(page ? [["tasks",t("Задачи","Tasks")], ["planning",t("Планирование","Planning")], ["review",t("Обзор","Summary")]] : []),
       ...(!page ? [["", t("Неделя", "Week")]] : []),
       ["projects", projects],
       ["later", page ? t("Без даты", "Unscheduled") : t("Дела", "Tasks")],
@@ -6479,6 +6601,8 @@ export async function openPlanner(store, lang, page = null) {
     dialog.classList.toggle("reading", mode === "reader");
     const timeline = mode === "stream";
     const tasksMode = page && mode === "tasks";
+    const planning = page && mode === "planning";
+    dialog.classList.toggle("planning", !!planning);
     dialog.classList.toggle("daily", !!page && timeline);
     dialog.classList.toggle("tasksMode", !!tasksMode);
     page?.sectionChanged?.(index.get(mode)?.type === "project" ? "projects" : mode);
@@ -6488,7 +6612,7 @@ export async function openPlanner(store, lang, page = null) {
     const projectPage =
       mode === "projects" || index.get(mode)?.type === "project";
     dialog.classList.toggle("projects", projectPage);
-    dialog.classList.toggle("single", tasksMode || timeline || projectPage || reviewing || (page && (mode === "later" || mode === "reader")));
+    dialog.classList.toggle("single", planning || tasksMode || timeline || projectPage || reviewing || (page && (mode === "later" || mode === "reader")));
     if (page) {
       for (const b of tabs.children)
         b.setAttribute("aria-pressed", String(b.classList.contains("active")));
@@ -6497,6 +6621,12 @@ export async function openPlanner(store, lang, page = null) {
       tabs.append(exitButton);
     } else header.append(exitButton);
 
+    if (planning) {
+      left.remove();
+      right.remove();
+      planningView(center);
+      return;
+    }
     if (tasksMode) {
       left.hidden = true;
       add(right, "h1", t("Задачи", "Tasks"), "taskListTitle");
@@ -7005,6 +7135,7 @@ export async function openPlanner(store, lang, page = null) {
   return close;
 }
 const icons = {
+  flag:"M5 21V4c5-4 9 4 15 0v10c-6 4-10-4-15 0",
   openItem:"M10 5H6q-3 0-3 3v10q0 3 3 3h10q3 0 3-3v-4M13 3h8v8M21 3 10 14",
   depends:"M4 3h5v5H4zM15 16h5v5h-5zM6.5 8v5q0 5 5 5H15",
   repeat:"M17 2l4 4-4 4M21 6H9a6 6 0 0 0-6 6M7 22l-4-4 4-4M3 18h12a6 6 0 0 0 6-6",
@@ -8420,4 +8551,5 @@ ${galleryStyles}
 ${flowStyles}
 ${cardStyles}
 ${projectStyles}
+${planningStyles}
 `;

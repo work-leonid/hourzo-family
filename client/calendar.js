@@ -24,6 +24,7 @@ import {
   icon,
   period,
   displayName,
+  durationLabel,
   countText,
   mobile,
   dayLabel,
@@ -453,9 +454,11 @@ function paint(list, dirty) {
     (state.printing ? 1040 : innerHeight) -
     board.getBoundingClientRect().top -
     (state.focus || state.view ? 1 : 31);
-  const height = state.focus
-    ? Math.max(350, available)
-    : Math.max(state.view ? 110 : 42, available / state.rows.length);
+  const minHeight = state.focus
+    ? 350
+    : state.view
+      ? state.big ? 100 : 110
+      : state.big ? 36 : 42;
   const layouts = [];
   const width = state.rows[0]?.track.clientWidth;
   const ordered = list.map((p, id) => ({ p, id }));
@@ -477,10 +480,7 @@ function paint(list, dirty) {
     }
     if (dirty) for (let d = a; d <= b; d++) calendarDays.delete(d);
     track.style.setProperty("--plan-height", planHeight(wide) + "px");
-    track.querySelectorAll(".bar,.extra,.plannerTasks").forEach((x) => x.remove());
-    const overflow = new Map(),
-      limit =
-        (wide ? 8 : state.view ? 3 : 2) + (state.compare !== null ? 3 : 0);
+    track.querySelectorAll(".bar,.plannerTasks").forEach((x) => x.remove());
     let series = 0,
       lanes = [],
       bg = 0;
@@ -503,17 +503,12 @@ function paint(list, dirty) {
             if (!calendarDays.has(d)) calendarDays.set(d, []);
             calendarDays.get(d).push({ id, tentative });
           }
-        if (seriesIndex >= limit || bottom >= limit * 19) {
-          if (reference) continue;
-          for (let d = l; d <= h; d++)
-            overflow.set(d, (overflow.get(d) || 0) + 1);
-          continue;
-        }
         const bar = place(
           el(
             track,
-            "bar " +
-              (back ? "back" : p.kind % 2 === 1 ? "loose" : "") +
+            "bar" +
+              (back ? " back" : "") +
+              (tentative ? " tentative" : "") +
               (state.drag?.id === id ? " active" : ""),
           ),
           l - a,
@@ -525,15 +520,16 @@ function paint(list, dirty) {
         if (past(h)) bar.classList.add("past");
         bar.dataset.start = l;
         bar.dataset.end = h;
+        const label = [p.name, repeating ? fmt(l) : period(p), tentative && "Под вопросом"]
+          .filter(Boolean)
+          .join(" · ");
+        bar.setAttribute("aria-label", label);
         if (repeating) {
           bar.classList.add("occurrence");
-          bar.classList.remove("loose");
-          if (p.kind % 2) bar.classList.add("uncertain");
           if (p.important) bar.classList.add("important");
           bar.style.setProperty("--ink", eventColors(p)[1]);
           bar.style.top = seriesIndex * 18 + "px";
-          bar.setAttribute("aria-label", p.name + " · " + fmt(l));
-          if (marker(p)) icon(bar, marker(p), p.name);
+          if (marker(p)) icon(bar, marker(p), label);
           else bar.textContent = p.name.slice(0, 1);
           bar.removeAttribute("title");
           continue;
@@ -550,26 +546,9 @@ function paint(list, dirty) {
         bar.style.setProperty("--paint", paint);
         bar.style.setProperty("--ink", ink);
         if (back) bar.style.bottom = bottom + "px";
-        bar.setAttribute("aria-label", p.name + " · " + period(p));
         const w = (width * (h - l + 1)) / n;
-        let len = p.b - p.a + 1;
+        const duration = durationLabel(p);
         let caption = displayName(p);
-        if (
-          !back &&
-          (!state.big || topic(p) === 3) &&
-          p.kind % 2 === 1 &&
-          w > 155 &&
-          (p.a >= a || p.b <= b)
-        )
-          caption +=
-            " · " +
-            (len === 21
-              ? "3 недели"
-              : len >= 28 &&
-                  len <= 31 &&
-                  date(p.b + 1).getDate() === date(p.a).getDate()
-                ? "месяц"
-                : len + " дн.");
         if (back && p.b !== h) caption = schoolPeriod(p) ? "" : p.name;
         else if (back)
           caption +=
@@ -578,19 +557,19 @@ function paint(list, dirty) {
               day: "numeric",
               month: "long",
             });
+        if (caption) caption += duration;
         if (back && w < 145 && ((h - a + 1) * width) / n < 140) {
           bar.style.setProperty("--label", "auto");
           bar.style.setProperty("--outside", "0");
         }
         if (tentative && caption && !caption.endsWith("?"))
           caption = "≈ " + caption;
-        if (tentative && back && !caption) bar.classList.add("uncertain");
         const glyph = !back && marker(p);
         if (glyph) {
           const badge = el(bar, "badge");
           icon(badge, glyph, p.name);
           badge.removeAttribute("title");
-          if (!state.big && glyph !== "cake" && glyph !== "health") {
+          if (!duration && !state.big && glyph !== "cake" && glyph !== "health") {
             caption = "";
             bar.classList.add("icon-only");
           }
@@ -617,20 +596,12 @@ function paint(list, dirty) {
           let lane = 0,
             slot;
           while (
-            lane < limit &&
             !(slot = options.find(
               ([x, y]) =>
                 !lanes[lane]?.some(([s, e]) => s < y - 0.1 && e > x + 0.1),
             ))
           )
             lane++;
-          if (!slot) {
-            bar.remove();
-            if (reference) continue;
-            for (let d = l; d <= h; d++)
-              overflow.set(d, (overflow.get(d) || 0) + 1);
-            continue;
-          }
           (lanes[lane] ??= []).push(slot);
           if (slot[2]) bar.className += " " + slot[2];
           bar.dataset.lane = lane;
@@ -642,8 +613,6 @@ function paint(list, dirty) {
           el(bar, "", "", "b").dataset.edge = "b";
       }
     });
-    series = Math.min(series, limit);
-    bg = Math.min(bg, limit);
     const header = wide && state.count === 1 ? 26 : wide || state.view ? 55 : 1;
     const top = header + taskMarkers(track, a, b, n, tasks, header, width / n);
     const step = state.big ? planHeight(wide) + 4 : wide ? 40 : 25;
@@ -660,20 +629,8 @@ function paint(list, dirty) {
     track
       .querySelectorAll(".occurrence")
       .forEach((x) => (x.style.top = parseFloat(x.style.top) + top + "px"));
-    for (const [day, num] of overflow) {
-      const badge = place(el(track, "extra", "+" + num), day - a, n);
-      badge.dataset.day = day;
-      if (width / n < (String(num).length + 1) * 8) badge.textContent = "+";
-      badge.setAttribute("aria-label", "Ещё " + countText(num));
-      badge.style.bottom = bottom + 1 + "px";
-    }
-    const min =
-      top +
-      series * 18 +
-      Math.min(lanes.length, limit) * step +
-      bottom +
-      2 +
-      (overflow.size ? 19 : 0);
+    // Grow the row to fit every overlap, including recurring and background events.
+    const min = top + series * 18 + lanes.length * step + bottom + 2;
     r.root.style.minHeight = min + "px";
     layouts.push(
       (r.layout = {
@@ -687,12 +644,9 @@ function paint(list, dirty) {
   }
   // Give crowded months their minimum height, then share the rest evenly.
   let remaining = available;
-  if (state.big && !state.focus) layouts.sort((a, b) => b.min - a.min);
+  layouts.sort((a, b) => b.min - a.min);
   for (const [i, { root, track, min, start, step }] of layouts.entries()) {
-    const rowHeight =
-      state.big && !state.focus
-        ? Math.max(min, state.view ? 100 : 36, remaining / (layouts.length - i))
-        : Math.max(min, height);
+    const rowHeight = Math.max(min, minHeight, remaining / (layouts.length - i));
     remaining -= rowHeight;
     root.style.height = rowHeight + "px";
     const offset =
@@ -823,8 +777,9 @@ function renderMobile(free, tasks) {
     el(cell, "", date(d).getDate(), "span");
     const marks = el(cell, "marks");
     if (daily) el(marks,"taskDot","","i");
-    items.slice(0, 3).forEach(({ id }) => {
-      el(marks, "", "", "i").style.background = eventColors(state.plans[id])[2];
+    items.forEach(({ id, tentative }) => {
+      el(marks, tentative ? "tentative" : "", "", "i").style.backgroundColor =
+        eventColors(state.plans[id])[2];
     });
     if (drawDay) continue;
     const row = action(root, "", open);
@@ -840,21 +795,20 @@ function renderMobile(free, tasks) {
     );
     if (weekday(d) > 5) row.classList.add("weekend");
     const list = el(row, "list");
-    items.slice(0, 3).forEach(({ id, tentative }) => {
+    items.forEach(({ id, tentative }) => {
       const p = state.plans[id];
       const x = el(
         list,
-        "",
-        (tentative ? "≈ " : "") + describe(p, tentative, d)[0],
+        tentative ? "tentative" : "",
+        (tentative ? "≈ " : "") + describe(p, tentative, d)[0] + durationLabel(p),
         "span",
       );
       x.style.color = eventColors(p)[1];
     });
-    if (items.length > 3) el(list, "", "Ещё " + (items.length - 3));
     if (state.compare !== null)
       for (const p of state.plans.filter(ghost)) {
         if (p.a <= d && p.b >= d && segments(p, d, d, state.plans).length)
-          el(list, "mobileReference", "↔ " + displayName(p), "span");
+          el(list, "mobileReference", "↔ " + displayName(p) + durationLabel(p), "span");
       }
     for (const task of daily || []) el(list, "mobileTask", taskCaption(task), "span");
     if (!list.childElementCount && !free.has(d) && !isToday)

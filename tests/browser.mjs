@@ -65,6 +65,65 @@ try {
       async () => !(await import("/client/storage.js")).waiting,
     );
   };
+  // A busy day must not turn a whole trip into a row of "+1" badges.
+  save(2035, [
+    { ...event("Праздник", 66, 66, 0), kind: 0 },
+    event("Выходной", 66, 66, 0),
+    { ...event("Поездка", 64, 69), kind: 0 },
+    { ...event("Гости", 72, 75, 9), kind: 0 },
+    event("Отпуск", 93, 97, 4),
+    ...Array.from({ length: 10 }, (_, i) => event("План " + i, 110, 110, 4)),
+    ...[1, 2, 3].flatMap(i => [
+      { ...event("Занятие " + i, 120, 150, 5), weekdays: [2] },
+      event("Период " + i, 120, 150, 4),
+    ]),
+  ]);
+  await go(2035);
+  const journey = page.locator('.bar[data-start="64"][data-end="69"]');
+  assert.equal(await journey.count(), 1);
+  assert.equal(await journey.textContent(), "Поездка · 6 дней");
+  assert.equal(await page.locator(".extra").count(), 0);
+  const pattern = (bar) => bar.evaluate(node => getComputedStyle(node).backgroundImage);
+  const tentative = page.locator('.bar[data-start="66"]').filter({ hasText: "Выходной" });
+  assert.equal(await pattern(journey), "none");
+  assert.match(await pattern(tentative), /repeating-linear-gradient/);
+  assert.match(await tentative.getAttribute("aria-label"), /Под вопросом/);
+  assert.match(await pattern(page.locator(".bar.back").first()), /repeating-linear-gradient/);
+  assert.match(await pattern(page.locator(".occurrence").first()), /repeating-linear-gradient/);
+  assert.equal(await page.locator('.bar[data-start="72"]').textContent(), "Гости");
+  assert.match(await page.locator('.bar[data-start="93"]').textContent(), /Отпуск · 5 дней/);
+  await journey.hover();
+  await page.locator("#agenda.preview").waitFor();
+  assert.match(await page.locator("#agenda .entry").filter({ hasText: "Поездка" }).innerText(), /6 дней/);
+  await tentative.hover();
+  await page.locator("#agenda .entry.tentative").waitFor();
+  assert.match(await page.locator("#agenda .entry.tentative").innerText(), /Под вопросом/);
+  const checkCrowdedDay = async () => {
+    const bars = page.locator('.bar[data-start="110"]');
+    assert.equal(await bars.count(), 10);
+    assert.ok(await bars.evaluateAll(nodes => {
+      const row = nodes[0].closest(".row").getBoundingClientRect();
+      const rects = nodes.map(node => node.getBoundingClientRect()).sort((a, b) => a.y - b.y);
+      return rects.every((r, i) => r.top >= (rects[i - 1]?.bottom ?? row.top) && r.bottom <= row.bottom);
+    }));
+  };
+  await checkCrowdedDay();
+  assert.equal(await page.locator('.bar.back[data-start="120"]').count(), 3);
+  assert.equal(await page.locator('.occurrence').count(), 15);
+  await page.getByText("Апрель", { exact: true }).first().click();
+  await checkCrowdedDay();
+  await page.setViewportSize({ width: 375, height: 780 });
+  await page.goto("http://" + host + "/?year=2035&month=3");
+  const busyCell = page.locator('#mobileMonth [data-day="110"]');
+  await busyCell.waitFor();
+  assert.equal(await busyCell.locator("i").count(), 10);
+  assert.equal(await busyCell.locator("i.tentative").count(), 10);
+  assert.equal(await page.locator('#mobileDays [data-day="110"] .list span').count(), 10);
+  const cellBox = await busyCell.boundingBox();
+  const dots = await busyCell.locator(".marks").boundingBox();
+  assert.ok(dots.x >= cellBox.x && dots.x + dots.width <= cellBox.x + cellBox.width);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.mouse.move(0, 0);
   await go(2027);
   // Cursor movement within a day must not reposition the preview or the grid.
   const geometry = () => page.evaluate(() => [
@@ -522,6 +581,7 @@ try {
   await go(2020);
   const cross = page.locator(".bar").filter({ hasText: "Весь путь" });
   assert.equal(await cross.count(), 2);
+  for (const text of await cross.allTextContents()) assert.match(text, /16 дней/);
   await cross.first().hover();
   assert.equal(await page.locator(".bar.marked.past").count(), 2);
   const route = await cross.first().boundingBox();

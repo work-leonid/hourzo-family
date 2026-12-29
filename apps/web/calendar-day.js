@@ -174,9 +174,10 @@ export function calendarDay({ store, lang, viewer, updateTasks, t }) {
         Number(!!a.task?.done) - Number(!!b.task?.done) ||
         (a.time || "24:00").localeCompare(b.time || "24:00"),
     );
-    for (const { task, text, color, edit } of items) {
+    for (const { task, text, color, edit, tentative } of items) {
       if (!task) {
         const row = action(root, text, "dayEvent", edit);
+        if (tentative) row.classList.add("tentative");
         row.style.setProperty("--event-color", color);
         continue;
       }

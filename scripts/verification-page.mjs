@@ -7,7 +7,12 @@ export function verificationPage(dir, app, key) {
     throw Error("Invalid Turnstile configuration");
   const script = `const action=location.hash==="#login"?"login":"api";
 function send(token,code){parent.postMessage({action,token,code},"${app}")}
-function ready(){turnstile.render("#check",{sitekey:"${key}",action,callback:send,"error-callback":code=>send(null,code),"expired-callback":()=>send(null),"timeout-callback":()=>send(null)})}`;
+let retried=false;
+function failed(code){
+  if(!retried && /^(300|600)/.test(code)){retried=true;return}
+  send(null,code)
+}
+function ready(){turnstile.render("#check",{sitekey:"${key}",action,callback:send,retry:"auto","error-callback":failed,"expired-callback":()=>send(null),"timeout-callback":()=>send(null)})}`;
   const hash = createHash("sha256").update(script).digest("base64");
   writeFileSync(
     join(dir, "verify.html"),

@@ -172,9 +172,17 @@ nav .on {
   text-overflow: ellipsis;
   padding: 0 7px;
 }
-.loose {
-  border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
-  background: color-mix(in srgb, var(--paint) 60%, transparent);
+.bar.tentative:not(.back,.occurrence) {
+  border: 1px solid color-mix(in srgb, currentColor 42%, transparent);
+  background-color: color-mix(in srgb, var(--paint) 55%, transparent);
+}
+.bar.tentative:not(.back),
+.drag-preview.tentative:not(.line) {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, currentColor 16%, transparent) 0 2px,
+    transparent 2px 7px
+  );
 }
 .back {
   height: 4px;
@@ -620,9 +628,6 @@ form {
   background: light-dark(oklch(0.935 0.017 259), oklch(0.269 0.014 259));
   box-shadow: none;
 }
-.occurrence.uncertain {
-  opacity: 0.65;
-}
 
 #filters button + button {
   margin-top: 1px;
@@ -646,14 +651,6 @@ form {
 .bar.back span {
   bottom: 5px;
 }
-.back.uncertain:after {
-  content: "≈";
-  position: absolute;
-  bottom: 3px;
-  left: 50%;
-  transform: translateX(-50%);
-  font-size: 11px;
-}
 #filters {
   width: 210px;
 }
@@ -668,6 +665,16 @@ form {
 .bar.back.marked,
 .bar.back.active {
   background: var(--ink);
+}
+.bar.back.tentative {
+  background: repeating-linear-gradient(to right, var(--dash, var(--accent)) 0 6px, transparent 6px 9px);
+}
+.bar.back.tentative:is(.marked,.active) {
+  --dash: var(--ink);
+  box-shadow: none;
+}
+.drag-preview.line.tentative {
+  mask-image: repeating-linear-gradient(to right, black 0 6px, transparent 6px 9px);
 }
 .bar.back span {
   white-space: nowrap;
@@ -735,6 +742,10 @@ form {
   border-radius: 3px;
   flex: none;
 }
+.entry.tentative:before {
+  background: repeating-linear-gradient(-45deg, var(--accent) 0 2px, transparent 2px 4px);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
 .entry em {
   display: block;
   font-size: 11px;
@@ -758,18 +769,6 @@ form {
 }
 #agenda .add:hover {
   background: light-dark(oklch(0.924 0.019 158), oklch(0.283 0.016 158));
-}
-.extra {
-  position: absolute;
-  text-align: center;
-  font-size: 11px;
-  line-height: 17px;
-  background: light-dark(oklch(0.941 0.007 160), oklch(0.261 0.006 160));
-  color: light-dark(oklch(0.416 0.041 160), oklch(0.899 0.035 160));
-  border-radius: 4px;
-  cursor: pointer;
-  z-index: 3;
-  overflow: hidden;
 }
 .brand,
 .fields,
@@ -1285,7 +1284,7 @@ form :focus-visible {
 }
 
 .bar.important:not(.occurrence,.back,.icon-only) {
-  background: color-mix(in oklch, var(--paint) 78%, var(--accent));
+  background-color: color-mix(in oklch, var(--paint) 78%, var(--accent));
   font-weight: 650;
 }
 .bar.important > span:not(:empty)::before {
@@ -1323,9 +1322,6 @@ form :focus-visible {
 .big .short span {
   font-size: 14px;
   max-width: 240px;
-}
-.big .loose {
-  background: color-mix(in srgb, var(--paint) 85%, transparent);
 }
 .big .bar.back,
 .big .drag-preview.line {
@@ -1551,7 +1547,7 @@ form :focus-visible {
 }
 #board .bar.reference {
   border: 1px dashed var(--ink);
-  background: color-mix(in srgb, var(--paint) 52%, transparent);
+  background-color: color-mix(in srgb, var(--paint) 52%, transparent);
 }
 #board .bar.reference span {
   pointer-events: none;
@@ -1764,6 +1760,7 @@ details.change[open] > summary::before {
     min-height:42px;
     border-radius:11px;
     display:grid;
+    grid-template-columns:minmax(0,1fr);
     place-items:center;
     align-content:center;
     font-size:15px;
@@ -1774,14 +1771,17 @@ details.change[open] > summary::before {
   #mobileMonth .weekend {background:light-dark(rgb(34 49 45 / 4%), rgb(255 255 255 / 5%))}
   #mobileMonth [aria-current] {box-shadow:inset 0 0 0 1px light-dark(oklch(0.559 0.062 168), oklch(0.799 0.052 168))}
   #mobileMonth [aria-pressed=true],#mobileQuick #quickAdd {color:light-dark(oklch(1.0 0.0 0), oklch(0.19 0.0 0));background:light-dark(oklch(0.403 0.06 171), oklch(0.908 0.05 171))}
-  #mobileMonth .marks {display:flex;gap:2px;height:3px}
+  #mobileMonth .marks {display:flex;max-width:calc(100% - 6px);gap:2px;height:3px}
+  #mobileMonth .marks:has(> :nth-child(6)) {gap:0}
   #mobileMonth i {width:7px;border-radius:2px}
+  #mobileMonth i.tentative {mask-image:linear-gradient(to right,black 40%,transparent 40% 60%,black 60%)}
   #mobileMonth [aria-pressed=true] i {filter:brightness(1.4)}
   #mobileQuick #quickAdd {padding:6px 10px;white-space:nowrap;border-radius:9px}
   #mobileQuick button {min-height:38px}
   #mobileDays strong {width:56px;font-size:13px}
   #mobileDays .list {font-size:14px}
   #mobileDays .list span {border-left:3px solid currentColor;padding-left:8px}
+  #mobileDays .list span.tentative {border-left-style:dashed}
   #mobileDays .plus {display:grid;place-items:center;width:36px;min-height:36px}
   #mobileDays button {padding:6px 8px 6px 15px}
 }
@@ -2456,6 +2456,9 @@ body:has(#mobileDays.calendarDay) #mobileQuick {display:none}
   :is(#mobileDays,#agenda).calendarDay .dayEvent:before {content:"";flex:none}
   :is(#mobileDays,#agenda).calendarDay .dayTask.done {text-decoration:line-through;color:var(--tabs-text)}
   :is(#mobileDays,#agenda).calendarDay .dayEvent:before {height:18px;width:3px;margin-inline:7px;border:0;border-radius:3px;background:var(--event-color)}
+  :is(#mobileDays,#agenda).calendarDay .dayEvent.tentative:before {
+    background:repeating-linear-gradient(var(--event-color) 0 4px,transparent 4px 7px);
+  }
   .dateEditor:not(:empty) {display:flex;flex-wrap:wrap;align-items:center;padding:4px 6px 4px 12px;gap:6px;border-radius:10px;background:var(--tabs-bg);margin:4px 0 8px}
   .dateEditor .dayInput {flex:1;min-width:0;background:none;border:none;font:400 16px/22px system-ui;color:inherit}
   :is(#mobileDays,#agenda).calendarDay .dateEditor button {justify-content:center;width:32px;border-radius:9px;font-size:19px}

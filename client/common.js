@@ -122,11 +122,19 @@ const shortDate = formatter({ day: "numeric", month: "short" });
 const fmt = (d) =>
   shortDate(d) +
   (date(d).getFullYear() === year ? "" : " " + date(d).getFullYear());
+const dayCount = new Intl.NumberFormat("ru", {
+  style: "unit",
+  unit: "day",
+  unitDisplay: "long",
+});
+// Count the full inclusive event, even when the grid splits it across rows.
+export function durationLabel(p, minimum = 5) {
+  const days = p.b - p.a + 1;
+  if (days < minimum || p.weekdays?.length || schoolPeriod(p)) return "";
+  return " · " + dayCount.format(days);
+}
 const period = (p) =>
-  schoolPeriod(p)
-    ? fmt(p.a) + " — " + fmt(p.b)
-    : fmt(p.a) +
-      (p.a === p.b ? "" : " — " + fmt(p.b) + " · " + (p.b - p.a + 1) + " дн.");
+  fmt(p.a) + (p.a === p.b ? "" : " — " + fmt(p.b) + durationLabel(p, 2));
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 function el(parent, cls, txt = "", tag = "div") {
   const x = document.createElement(tag);
@@ -196,7 +204,7 @@ function describe(p, tentative, d = p.a) {
   if (tentative) detail.push("Под вопросом");
   if (p.weekdays?.length) detail.push("Каждую неделю");
   else if (p.a !== p.b && !schoolPeriod(p))
-    detail.push(fmt(p.a) + " — " + fmt(p.b));
+    detail.push(fmt(p.a) + " — " + fmt(p.b) + durationLabel(p));
   else if (topic(p) === 6) detail.push("День рождения");
   if (p.people?.length) detail.push(p.people.join(", "));
   return [

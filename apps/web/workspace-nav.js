@@ -133,7 +133,12 @@ export async function workspaceNav({
   const mobile = matchMedia("(max-width: 700px)");
   const bottom = document.createElement("nav");
   bottom.id = "dayNavigation";
+  let planning = false;
   function sectionChanged(section) {
+    if (planning !== (section === "planning")) {
+      planning = section === "planning";
+      if (active === "planner") layout();
+    }
     for (const item of bottom.children)
       item.setAttribute("aria-pressed", String(item.dataset.section === section));
   }
@@ -141,6 +146,7 @@ export async function workspaceNav({
     for (const [section, name, path] of [
       ["calendar", t("Calendar","Календарь"), "M4 5h16v16H4zM4 10h16M8 3v4m8-4v4M8 14h.5M12 14h.5M16 14h.5M8 17.5h.5M12 17.5h.5"],
       ["stream", t("Today","Сегодня"), "M4 5h16v16H4zM4 10h16M8 3v4m8-4v4M8 14h3v3H8z"],
+      ["planning", t("Plan","План"), "M6 4h12q3 0 3 3v11q0 3-3 3H6q-3 0-3-3V7q0-3 3-3ZM3 9h18M8 2v4m8-4v4M7 13h2m3 0h5M7 17h2m3 0h3"],
       ["projects", t("Projects","Проекты"), "M2 7q0-3 3-3h4l3 3h7q3 0 3 3v7q0 3-3 3H5q-3 0-3-3ZM2 10h20"],
     ]) {
       const item = document.createElement("button");
@@ -166,7 +172,7 @@ export async function workspaceNav({
   }
   function layout() {
     if (!planner) return;
-    const side = wide.matches || (fromCalendar && besideCalendar.matches);
+    const side = !planning && (wide.matches || (fromCalendar && besideCalendar.matches));
     if (wide.matches) {
       planner.title = planner.textContent;
       planner.setAttribute("aria-label", planner.textContent);

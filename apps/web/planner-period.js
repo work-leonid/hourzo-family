@@ -1,4 +1,11 @@
 import {occurrence} from "./routines.js";
+import { day, iso, weekDay } from "../../shared/dates.js";
+
+export const shiftDate = (date, n) => iso(2000, day(2000, date) + n);
+export const monday = date => shiftDate(date, 1 - weekDay(2000, day(2000, date)));
+export const monthKey = date => "m" + date.slice(0, 7);
+export const weekKey = date => "w" + monday(date);
+
 // Dates here are civil dates. A six-month review ends with the selected month.
 export function monthAt(date, delta = 0) {
   const [y, m] = date.split("-").map(Number);

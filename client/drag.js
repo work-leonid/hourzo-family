@@ -93,8 +93,8 @@ function previewBars() {
       end = Math.min(r.b, p.b);
     const ranges = schoolPeriod(p)
       ? segments(p, start, end, state.drag.next)
-      : [[start, end]];
-    for (const [a, b] of ranges) {
+      : [[start, end, p.kind % 2 === 1]];
+    for (const [a, b, tentative] of ranges) {
       let node = layer.nodes[used];
       if (!node) {
         node = el(
@@ -103,9 +103,10 @@ function previewBars() {
           layer.line ? "" : displayName(p),
         );
         node.style.color = ink;
-        node.style.background = layer.line ? accent : paint;
+        node.style.backgroundColor = layer.line ? accent : paint;
         layer.nodes.push(node);
       }
+      node.classList.toggle("tentative", tentative);
       if (node.parentNode !== r.track) r.track.append(node);
       if (layer.line) node.style.bottom = layer.bottom || "0px";
       else {

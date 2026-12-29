@@ -109,6 +109,7 @@ export function drawCalendarDate(root, d, close) {
             [birthdayLabel(plan, year, document.documentElement.lang), plan.time, plan.timeZone, ...plan.people || []].filter(Boolean).join(" · ")
           : describe(plan,tentative,d).filter(Boolean).join(" · "),
         color:eventColors(plan)[2],
+        tentative,
         time:plan.time,
         edit:e => edit(id,e),
       };
@@ -157,11 +158,11 @@ function showAgenda(d, e, lock, rect) {
         next.push({ name: "", a: d, b: d, kind: 0, c: 4 });
       openEdit(next, id, anchor, d);
     }
-    const shown = lock ? items : items.slice(0, 4);
-    for (const { id, tentative } of shown) {
+    for (const { id, tentative } of items) {
       const p = state.plans[id],
         [title, detail] = describe(p, tentative, d);
       const row = el(entries, "entry", "", lock ? "button" : "div");
+      if (tentative) row.classList.add("tentative");
       row.style.setProperty("--accent", eventColors(p)[2]);
       const content = el(row, "", title, "span");
       if (detail) el(content, "", detail, "em");
@@ -175,7 +176,7 @@ function showAgenda(d, e, lock, rect) {
         globalThis.planimo.openPlanner(iso(year, d));
       };
     }
-    const remaining = Math.max(0,items.length - 4) + Math.max(0,tasks.length - 4);
+    const remaining = Math.max(0, tasks.length - 4);
     if (lock) {
       action(agenda, "＋ Добавить событие", () =>
         editDay(state.plans.length),
