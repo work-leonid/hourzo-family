@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { planningPeriod } from "../apps/web/plan-board.js";
+import { planningPeriod, weekSpans } from "../apps/web/plan-board.js";
 
 const date = "2027-01-01";
 const period = (options) =>
@@ -12,6 +12,28 @@ const period = (options) =>
     ...options,
   });
 const task = (slot, extra = {}) => ({ type: "task", slot, ...extra });
+
+test("month bars join consecutive dates of one event with the same certainty", () => {
+  const event = (id, tentative = false, weekdays = []) => ({
+    p: { id, a: 0, b: 30, name: "Каникулы", weekdays },
+    tentative,
+  });
+  const days = [
+    [event("a"), event("b")],
+    [event("a"), event("c")],
+    [event("a", true), event("c")],
+    [event("a", true)],
+    [],
+    [event("a", true), event("b", false, [6, 7])],
+    [event("a", true), event("b", false, [6, 7])],
+  ].map(plans => ({ plans }));
+  const spans = weekSpans(days);
+  assert.deepEqual(
+    spans.map(s => [s.entries[0].p.id, s.start, s.end, s.tentative]),
+    [["a", 0, 1, false], ["c", 1, 2, false], ["a", 2, 3, true], ["a", 5, 6, true]],
+  );
+  assert.equal(spans[1].entries[1], days[2].plans[1]);
+});
 
 test("flexible tasks leave days free and carry over only after their period ends", () => {
   const tickets = task("w2026-12-28");

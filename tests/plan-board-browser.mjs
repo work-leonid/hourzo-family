@@ -40,6 +40,20 @@ try {
                 people: ["Анна"],
               },
             },
+            {
+              year: 2027,
+              plan: { id: "holiday", name: "Каникулы", a: 7, b: 9, c: 1, category: 0, kind: 1 },
+            },
+            {
+              year: 2027,
+              plan: { id: "trip", name: "В горах", a: 6, b: 10, c: 2, category: 3, kind: 0 },
+            },
+            ...["Музей", "Бассейн", "Тренировка", "Экскурсия", "Встреча с друзьями"].map(
+              (name, i) => ({
+                year: 2027,
+                plan: { id: "visit-" + i, name, a: 8, b: i === 4 ? 9 : 8, c: 1, category: 10, kind: i % 3 === 1 ? 1 : 0 },
+              }),
+            ),
           ]);
           sessionStorage.plannerPreview ??= JSON.stringify({
             version: 1,
@@ -151,6 +165,38 @@ try {
         await root.locator(".planOther").click();
         await tabs.getByText("Месяц").click();
         const grid = root.locator(".planGrid");
+        const busy = day("2027-01-09");
+        const events = busy.locator(".planLine.event");
+        assert.equal(await events.count(), 4);
+        assert.equal(await grid.locator(".planMore").count(), 0);
+        assert.equal(await busy.locator(".event.tentative").count(), 1);
+        assert.equal(await day("2027-01-10").locator(".event").count(), 0);
+        const bars = grid.locator(".planSpans .event");
+        assert.equal(await bars.count(), 3);
+        assert.equal(await grid.getByText(/Каникулы/).count(), 1);
+        assert.equal(await day("2027-01-11").getByText("В горах").count(), 1);
+        assert.match(await busy.locator(".planDateLink").getAttribute("aria-label"), /Каникулы/);
+        const holiday = bars.filter({ hasText: "Каникулы" });
+        assert(await bars.evaluateAll(nodes => nodes.every((node, index) => {
+          const box = node.getBoundingClientRect();
+          const width = node.parentElement.getBoundingClientRect().width;
+          const striped = getComputedStyle(node).backgroundImage.includes("repeating-linear-gradient");
+          return Math.abs(box.width - width * (4 - index) / 7) < 10 &&
+            striped === (index !== 0) && node.scrollWidth <= node.clientWidth + 1 &&
+            (!index || box.top >= nodes[index - 1].getBoundingClientRect().bottom);
+        })));
+        const lastBar = await bars.last().boundingBox();
+        assert((await events.first().boundingBox()).y >= lastBar.y + lastBar.height - 1);
+        await holiday.click();
+        assert(await busy.locator(".planDayLink").evaluate(el => el.matches(":focus")));
+        await tabs.getByText("Месяц").click();
+        assert(await events.evaluateAll(nodes => nodes.every((node, index) => {
+          const box = node.getBoundingClientRect();
+          const striped = getComputedStyle(node).backgroundImage.includes("repeating-linear-gradient");
+          return box.height > 0 && striped === (index % 3 === 1) &&
+            node.scrollWidth <= node.clientWidth + 1 && node.scrollHeight <= node.clientHeight + 1 &&
+            (!index || box.top >= nodes[index - 1].getBoundingClientRect().bottom);
+        })));
         const monthBefore = await grid.boundingBox();
         const monthGoal = await root.locator(".planGoals").boundingBox();
         assert(
@@ -231,9 +277,9 @@ try {
         assert.match(await when.innerText(), /4 по 10 января/);
         await action("Закрыть").click();
         const weekBox = await title.boundingBox();
-        const sunday = await day("2027-01-10").boundingBox();
-        const monday = await day("2027-01-11").boundingBox();
-        assert(weekBox.y >= sunday.y + sunday.height - 1);
+        const daily = await busy.locator(".planEntries").boundingBox();
+        const monday = await day("2027-01-11").locator(".planDateLink").boundingBox();
+        assert(weekBox.y >= daily.y + daily.height - 1);
         assert(weekBox.y + weekBox.height <= monday.y + 1);
         assert.equal(await root.locator(".planWeekdays>span").count(), 7);
         await title.click();
@@ -243,19 +289,17 @@ try {
         assert.equal(await root.getByText("Отправить открытку").count(), 1);
         if (!mobile) {
           const date = day("2027-01-08");
-          await date.click({ position: { x: 5, y: 5 } });
+          const target = width <= 960 ? date.locator(".planDateHead") : date;
+          await target.click({ position: { x: 5, y: 5 } });
           assert.match(await when.innerText(), /8 января/);
           await action("Закрыть").click();
-          await date.hover();
+          await target.hover();
           await date.locator("button.plus").click();
           await entry.fill("Проверить почту");
           await entry.press("Enter");
           await date.getByText("Проверить почту").waitFor();
           await date.getByRole("checkbox", { name: "Проверить почту" }).click();
-          if (width <= 960) {
-            await root.locator(".planDay").first().waitFor();
-            await tabs.getByText("Месяц").click();
-          }
+          assert.equal(await root.locator(".planCell").count(), 31);
           await date.getByText("Проверить почту").waitFor({ state: "hidden" });
         }
         await item("book").locator(".planMove").click();
@@ -372,16 +416,16 @@ try {
           await root.locator(".pageTabs").getByText("Планирование").click();
         }
         await day("2027-01-02").getByText("Взять коньки").waitFor();
-        // A compact month has no room for a task title. Reveal the chosen day
-        // in its week, then switch to its month to add a flexible task.
+        // Adding a task keeps all individual events and ranges visible in the month.
         await tabs.getByText("Месяц").click();
         await newTask.click();
         await entry.fill("Подготовить рюкзак");
         await pick("2027-01-09");
         await action("Добавить").click();
         await day("2027-01-09").getByText("Подготовить рюкзак").waitFor();
-        if (width <= 960)
-          assert.equal(await root.locator(".planDay").count(), 7);
+        assert.equal(await root.locator(".planCell").count(), 31);
+        assert.equal(await events.count(), 4);
+        assert.equal(await bars.count(), 3);
         await tabs.getByText("Неделя").click();
         await newTask.click();
         await entry.fill("Проверить страховку");

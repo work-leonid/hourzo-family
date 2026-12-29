@@ -6104,12 +6104,8 @@ export async function openPlanner(store, lang, page = null) {
       if (key !== monthKey(selected)) selected = key.slice(1) + "-01";
       planMonth = true;
     } else if (/^\d{4}-\d{2}-\d{2}$/.test(key)) {
+      if (monthKey(key) !== monthKey(selected)) planMonth = false;
       selected = key;
-      // A compact month shows dots, and a full cell only shows the first three entries.
-      const cell = body.querySelector('[data-plan-date="'+key+'"]');
-      if (!cell || !cell.querySelector(".planDateLink") ||
-          cell.querySelector(".planDots").offsetHeight ||
-          cell.querySelectorAll(".planLine,.feedTask").length >= 3) planMonth = false;
     }
   }
   function movePlanned(item, key) {

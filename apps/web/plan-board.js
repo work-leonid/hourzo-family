@@ -11,6 +11,29 @@ import { day, weekDay } from "../../shared/dates.js";
 import { birthdayLabel, topic, forPeople } from "../../shared/events.js";
 import { blocks } from "../../shared/planning.js";
 
+// Work from the actual scheduled days so skipped dates and changes of
+// certainty break a bar. Weekly occurrences remain separate appointments.
+export function weekSpans(days) {
+  const last = new Map(), spans = [];
+  for (const [index, d] of days.entries()) {
+    for (const entry of d.plans) {
+      const { p, tentative } = entry;
+      if (p.weekdays?.length || p.a === p.b) continue;
+      const key = p.id ?? p;
+      let span = last.get(key);
+      if (!span || span.end !== index - 1 || span.tentative !== tentative) {
+        span = { start: index, end: index, tentative, entries: [] };
+        last.set(key, span);
+      } else {
+        if (span.entries.length === 1) spans.push(span);
+        span.end = index;
+      }
+      span.entries.push(entry);
+    }
+  }
+  return spans.sort((a, b) => a.start - b.start || b.end - a.end);
+}
+
 // Week slots belong to their Monday, including weeks shared by two months.
 // Keep all references to the original tasks. Projected repeats are read-only.
 export function planningPeriod({
@@ -293,7 +316,7 @@ export function planBoard(parent, period, ui) {
       clearSelection(true),
     );
     for (const el of board.querySelectorAll(
-      ".planDay > :not(.planDayLink):not([inert]), .planCell > :not(.planDateLink):not([inert]), .planWeekAdd",
+      ".planDay > :not(.planDayLink):not([inert]), .planEntries:not([inert]), .planSpans, .planDateHead > .plus, .planWeekAdd",
     )) {
       el.inert = true;
       el.dataset.planInert = "";
@@ -540,21 +563,22 @@ export function planBoard(parent, period, ui) {
   newTask.className = "planNew";
   newTask.setAttribute("aria-label", t("Добавить задачу", "Add task"));
   ui.glyph(newTask, "plus");
+  function eventLine(entry, date, span = false) {
+    const { p, tentative } = entry;
+    const year = +date.slice(0, 4);
+    const birthday = topic(p) === 6 ? birthdayLabel(p, year, lang) + " · " : "";
+    return {
+      entry,
+      title: (tentative ? "≈ " : "") + birthday + p.name,
+      time: [p.time, p.timeZone].filter(Boolean).join(" "),
+      people: p.people,
+      kind: "event",
+      tentative,
+      color: (span || tentative) && globalThis.planimo?.eventColor?.(p, year),
+    };
+  }
   function lines(d) {
-    const rows = [];
-    for (const { p, tentative } of d.plans) {
-      const birthday =
-        topic(p) === 6
-          ? birthdayLabel(p, +d.date.slice(0, 4), lang) + " · "
-          : "";
-      const time = [p.time, p.timeZone].filter(Boolean).join(" ");
-      rows.push({
-        title: (tentative ? "≈ " : "") + birthday + p.name,
-        time,
-        people: p.people,
-        kind: "event",
-      });
-    }
+    const rows = d.plans.map(entry => eventLine(entry, d.date));
     for (const i of d.deadlines)
       rows.push({ title: t("Срок · ", "Due · ") + i.title, kind: "deadline" });
     for (const i of d.repeats)
@@ -579,13 +603,41 @@ export function planBoard(parent, period, ui) {
   function line(parent, info, open) {
     const el = open ? button(parent, "", open) : add(parent, "span");
     el.className = "planLine " + info.kind;
+    if (info.tentative) el.classList.add("tentative");
+    if (info.color) el.style.setProperty("--event-color", info.color);
     if (info.time && !month) add(el, "time", info.time);
     add(el, "span", info.title);
     if (!month && info.people?.length) add(el, "small", info.people.join(", "));
     if (info.kind === "repeat" && !month) ui.glyph(el, "repeat");
-    el.title = [info.time, info.title, info.people?.join(", ")]
+    el.title = [
+      info.time, info.title, info.tentative && t("Под вопросом", "Tentative"),
+      info.people?.join(", "),
+    ]
       .filter(Boolean)
       .join(" · ");
+    return el;
+  }
+  function drawSpans(strip, days) {
+    const spans = weekSpans(days);
+    const covered = new Set();
+    if (!spans.length) return covered;
+    const tracks = add(strip, "div", null, "planSpans");
+    for (const { start, end, entries } of spans) {
+      for (const entry of entries) covered.add(entry);
+      const first = days[start].date, last = days[end].date;
+      const info = eventLine(entries[0], first, true);
+      const column = weekDay(2000, day(2000, first));
+      const bar = line(tracks, info, (event) => {
+        if (!event.detail) return openWeek(first);
+        const { left, width } = tracks.getBoundingClientRect();
+        const clicked = Math.floor(7 * (event.clientX - left) / width) + 1;
+        openWeek(days[Math.max(start, Math.min(end, start + clicked - column))].date);
+      });
+      bar.style.gridColumn = column + " / span " + entries.length;
+      bar.title += " · " + short(first) + " – " + short(last);
+      bar.setAttribute("aria-label", bar.title);
+    }
+    return covered;
   }
   function mark(cell, d) {
     drop(cell, d.date);
@@ -639,6 +691,7 @@ export function planBoard(parent, period, ui) {
       );
     for (const w of weeks) {
       const strip = add(calendar, "div", null, "planMonthRow");
+      const covered = drawSpans(strip, w.days);
       const column = add(strip, "div", null, "planWeekColumn");
       const weekHead = add(column, "div", null, "planWeekHead");
       const week = button(weekHead, t("Неделя ", "Week ") + range(w.slot), () =>
@@ -660,12 +713,13 @@ export function planBoard(parent, period, ui) {
       ).classList.add("planWeekAdd");
       for (const d of w.days) {
         const cell = add(strip, "div", null, "planCell");
-        const link = button(cell, "", () =>
+        const dateHead = add(cell, "div", null, "planDateHead");
+        const link = button(dateHead, "", () =>
           target(d.date, () => openWeek(d.date)),
         );
         link.className = "planDateLink";
         mark(cell, d);
-        cell.style.gridColumn = String(weekDay(2000, day(2000, d.date)));
+        cell.style.setProperty("--weekday", weekDay(2000, day(2000, d.date)));
         const list = lines(d);
         link.setAttribute(
           "aria-label",
@@ -678,26 +732,21 @@ export function planBoard(parent, period, ui) {
         add(link, "span", +d.date.slice(-2), "planNumber");
         markers(link, d);
         addTaskButton(
-          cell,
+          dateHead,
           d.date,
           t("Добавить задачу · ", "Add task · ") + short(d.date),
         );
         cell.onclick = (event) => {
-          if (event.target === cell && !selection) compose(d.date);
+          if (selection || event.target.closest("button,.feedTask")) return;
+          compose(d.date);
         };
-        for (const info of list.slice(0, 3)) {
-          if (info.task) row(cell, info.task, { pick: choose });
-          else line(cell, info, () => openWeek(d.date));
-        }
-        if (list.length > 3) {
-          const more = button(cell, "+" + (list.length - 3), () =>
-            openWeek(d.date),
-          );
-          more.className = "planMore";
-          more.setAttribute(
-            "aria-label",
-            t("Показать все · ", "Show all · ") + full(d.date),
-          );
+        const daily = list.filter(info => !covered.has(info.entry));
+        if (!daily.length) continue;
+        const entries = add(cell, "div", null, "planEntries");
+        entries.dataset.label = dateText(d.date, { weekday: "short", day: "numeric" });
+        for (const info of daily) {
+          if (info.task) row(entries, info.task, { pick: choose });
+          else line(entries, info, () => openWeek(d.date));
         }
       }
       periodWindow(column, w.slot);
@@ -823,7 +872,7 @@ export const planningStyles = `
 .planPrompt button:last-child{color:var(--muted)}
 .choosing :is(.planDay,.planWeekColumn){position:relative}
 .choosing :is(.planDayLink,.planWeekLink,.planDateLink):after{content:"";position:absolute;inset:0;z-index:1}
-.choosing :is(.planDay,.planWeekHead,.planCell)>.roundAction{visibility:hidden}
+.choosing :is(.planDay,.planWeekHead,.planDateHead)>.roundAction{visibility:hidden}
 .choosing :is(.planWeekLink,.planDayLink,.planCell:not([aria-current]) .planNumber){background:color-mix(in srgb,var(--accent) 8%,var(--paper));color:var(--accent)}
 .choosing :is(.planDay,.planCell,.planWeekColumn):is(:hover,:has(:focus-visible)){background:color-mix(in srgb,var(--accent) 10%,var(--paper));border-radius:10px}
 [role=region].planning .feedTask>div{gap:2px}
@@ -835,8 +884,8 @@ export const planningStyles = `
 .planDayLink{display:flex;align-items:center;gap:8px;padding:2px 0;color:var(--plan-muted);font:var(--plan-label);text-transform:capitalize}
 .planNumber{display:grid;place-items:center;white-space:nowrap;width:29px;height:29px;border-radius:50%;color:var(--ink);font:620 16px/22px var(--ui);letter-spacing:-.015em}
 [aria-current=date] .planNumber{background:var(--accent);color:var(--paper)}
-.planDay>.roundAction,.planWeekHead .plus,.planCell>.plus{display:grid;place-items:center;width:30px;height:30px;padding:0;color:var(--plan-muted)}
-.planDay>.roundAction:hover,.planWeekAdd:hover,.planCell>.plus:hover{color:var(--accent)}
+.planDay>.roundAction,.planWeekHead .plus,.planDateHead>.plus{display:grid;place-items:center;width:30px;height:30px;padding:0;color:var(--plan-muted)}
+.planDay>.roundAction:hover,.planWeekAdd:hover,.planDateHead>.plus:hover{color:var(--accent)}
 .planEvents{display:grid;gap:7px;padding:6px 0}
 .planLine{display:block;text-align:left;position:relative;font:var(--plan-text);color:var(--ink)}
 .planLine time{font-variant-numeric:tabular-nums;margin-right:8px;color:var(--plan-muted)}
@@ -893,21 +942,43 @@ export const planningStyles = `
 .planLayout:not(.choosing,.draggingTask) .planWeekColumn:not(:has(.planWindow)){display:none}
 .planWeekColumn .planWeekLink[aria-current]{color:var(--accent)}
 .planWeekHead>.plus{margin-right:-3px}
-.planWeekHead>.plus .glyph,.planCell>.plus .glyph{width:17px;height:17px}
+.planWeekHead>.plus .glyph,.planDateHead>.plus .glyph{width:17px;height:17px}
 .planWeekHead{display:flex;align-items:center;justify-content:space-between;gap:4px}
 .planWeekHead .planWeekLink{padding:4px 0;color:var(--plan-muted);font:var(--plan-label)}
 .planWeekHead .planWeekLink:hover{color:var(--accent);background:none}
-.planCell{grid-row:1;position:relative;min-height:103px;display:flex;align-items:stretch;flex-direction:column;gap:3px;padding:8px 9px 12px}
+.planCell{grid-column:var(--weekday);grid-row:1;position:relative;min-height:103px;display:flex;align-items:stretch;flex-direction:column;gap:3px;padding:8px 9px 12px}
+.planDateHead{display:contents}
+.planEntries{display:flex;flex-direction:column;gap:3px;min-width:0}
 .planCell .planDateLink{display:flex;flex-direction:column;align-items:flex-start;padding:0;width:fit-content}
 .planCell,.planJobs{cursor:pointer}
 .planJobs{align-self:stretch}
 .planCell .planDateLink:hover .planNumber{box-shadow:0 0 0 1px var(--accent)}
 .planCell[aria-current=date]{background:var(--plan-tint);border-radius:10px}
 .planCell:not([aria-current]):hover{background:var(--plan-shade)}
-.planCell>.plus{position:absolute;top:7px;right:5px}
+.planDateHead>.plus{position:absolute;top:7px;right:5px}
 .planCell button.planLine{padding:2px 0;font:var(--plan-text);text-align:left}
 .planCell button.planLine.event{color:color-mix(in srgb,var(--ink) 82%,var(--paper))}
-.planCell button.planLine:hover{text-decoration:underline;background:none}
+.planCell button.planLine:hover{text-decoration:underline}
+.planSpans{grid-column:1/-1;grid-row:2;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-auto-flow:row dense;row-gap:3px;z-index:1;pointer-events:none}
+.planSpans .planLine.event{
+ min-width:0;margin-inline:4px;padding:3px 6px;border-radius:4px;text-align:center;
+ background-color:color-mix(in srgb,var(--event-color,var(--accent)) 16%,transparent);
+ font:var(--plan-text);font-weight:520;white-space:normal;overflow-wrap:anywhere
+}
+.planLayout:not(.choosing,.draggingTask) .planSpans .planLine{pointer-events:auto}
+.planSpans .planLine:hover{text-decoration:underline}
+@container(width > 960px){
+ .planMonthRow:has(.planSpans){grid-template-rows:auto auto minmax(12px,1fr) auto;row-gap:3px}
+ .planMonthRow:has(.planSpans) .planCell{grid-row:1/4;display:grid;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr)}
+ .planMonthRow:has(.planSpans) .planEntries{grid-row:3}
+ .planMonthRow:has(.planSpans) .planWeekColumn{grid-row:4}
+}
+.planBoard .planLine.event.tentative{
+ --stripe:var(--event-color,var(--accent));
+ background-color:color-mix(in srgb,var(--stripe) 7%,transparent);
+ background-image:repeating-linear-gradient(-45deg,color-mix(in srgb,var(--stripe) 19%,transparent) 0 2px,transparent 2px 7px);
+ color:var(--ink);border-radius:4px;padding:3px 6px;overflow-wrap:anywhere
+}
 .planCell .feedTask{position:relative}
 [role=region].planning .planMonthRow .feedTask{min-height:22px;gap:6px;font:var(--plan-text)}
 [role=region].planning .planMonthRow .feedTask>input[type=checkbox]{width:14px;height:14px;margin-top:5px}
@@ -917,7 +988,7 @@ export const planningStyles = `
 [role=region].planning .planMonthRow .feedTask :is(button.moreDots,button.planMove){width:24px;height:26px}
 [role=region].planning .planLayout .feedTask .planMove .glyph{width:15px;height:15px}
 @media(hover:hover) and (pointer:fine){
- .planDay:not(:hover,:focus-within)>.plus,.planCell:not(:hover,:focus-within)>.plus,.planGoals:not(:hover,:focus-within) button,
+ .planDay:not(:hover,:focus-within)>.plus,.planCell:not(:hover,:focus-within) .planDateHead>.plus,.planGoals:not(:hover,:focus-within) button,
  [role=region].planning .planJobs .feedTask:not(:hover,:focus-within) .planMove:not([aria-pressed=true]){opacity:0}
  [role=region].planning .planWindow .feedTask:not(:hover,:focus-within) .planMove:not([aria-pressed=true]){opacity:0}
  [role=region].planning .planWindow .feedTask .planMove{order:1}
@@ -925,10 +996,9 @@ export const planningStyles = `
  [role=region].planning .planCell .feedTask button.moreDots{position:absolute;right:0;background:var(--paper)}
  [role=region].planning .planCell .feedTask:not(:hover,:focus-within) button.moreDots{pointer-events:none}
 }
-.planCell button.planMore{text-align:left;min-height:24px;padding:0;font-size:13px;color:var(--muted)}
 .planCell .planNumber{margin:0 0 1px -6px;width:auto;min-width:22px;padding-inline:6px}
 .planCell[aria-current=date] .planNumber{width:29px;padding:0;margin-left:-6px}
-.planCell .planLine{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;padding-block:2px}
+.planCell .planLine{white-space:normal;overflow-wrap:anywhere;min-width:0}
 .planCell .planLine.job:before{content:"";display:inline-block;vertical-align:1px;margin-right:4px;width:6px;height:6px;border:1px solid var(--muted);border-radius:2px}
 .planCell.clash .planNumber{box-shadow:inset 0 0 0 2px light-dark(#b54b22,#ffb18e)}
 .planDots{display:flex;align-items:center;justify-content:center;gap:2px;height:6px;color:var(--plan-muted)}
@@ -961,14 +1031,21 @@ export const planningStyles = `
  .planWeek .planDay>.plus{margin-top:1px}
 }
 @container(max-width:960px){
- .planCell{min-height:68px;align-items:center;justify-content:center;padding:4px 0}
- .planCell[aria-current=date]{background:none}
+ .planSpans{margin-bottom:8px}
+ .planSpans .planLine.event{margin-inline:2px;font-size:13px}
+ /* Keep the seven date targets, then give each busy day the full row width. */
+ .planCell{display:contents}
+ .planDateHead{grid-row:1;grid-column:var(--weekday);display:flex;position:relative;align-items:center;justify-content:center;min-height:68px}
+ .planEntries{grid-column:1/-1;display:grid;grid-template-columns:54px minmax(0,1fr);gap:3px 8px;align-items:start;padding:4px 4px 8px}
+ .planEntries:before{content:attr(data-label);padding-top:3px;color:var(--plan-muted);font:var(--plan-label);text-transform:capitalize}
+ .planEntries>*{grid-column:2}
+ .planCell.over :is(.planDateHead,.planEntries){background:var(--plan-tint)}
+ .planMonthRow .planWeekColumn{grid-row:auto;order:1}
  .planCell .planDateLink{align-items:center;gap:4px}
  .planCell .planNumber,.planCell[aria-current=date] .planNumber{margin:0;width:32px;height:32px;font-size:17px;padding:0}
  .planCell .planDots{display:flex}
  .planWeekdays span{text-align:center;padding:10px 0}
- .planCell>.plus{top:0;right:0;height:24px;width:24px}
- [role=region].planning .planCell>:not(.planDateLink,.plus){display:none}
+ .planDateHead>.plus{top:0;right:0;height:24px;width:24px}
  .planWeekColumn{padding:4px 8px 14px}
  .planWeekColumn .planWindow{grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}
  .planWeekColumn .planWeekLink{font-size:14px}
@@ -1011,13 +1088,13 @@ export const planningStyles = `
  [role=region].planning :is(.planWeekColumn,.planPool) .feedTask :is(button.moreDots,button.planMove){width:28px;height:34px}
  [role=region].planning :is(.planWeekColumn,.planPool) .feedTask div.taskTitle{padding:7px 0}
  [role=region].planning :is(.planWeekColumn,.planPool) .feedTask>input[type=checkbox]{margin-top:10px}
- .planCell{min-height:51px}
+ .planDateHead{min-height:51px}
  .planCell .planDateLink:after{content:"";position:absolute;inset:0}
  .planCell .planDateLink{gap:2px}
  .planWeekHead{padding:0;align-items:center}
  .planWeekHead .planWeekLink{padding:3px 0}
  .planWeekHead .planWeekAdd{height:32px}
- [role=region].planning .planCell>:not(.planDateLink){display:none}
+ .planDateHead>.plus{display:none}
  .planCell .planNumber,.planCell[aria-current=date] .planNumber{height:29px;width:29px}
  .planWeekdays span{font-size:12px;text-align:center;padding:6px 0}
  .planDay{grid-template-columns:36px minmax(0,1fr) 32px;gap:0 9px;padding-inline:3px}
